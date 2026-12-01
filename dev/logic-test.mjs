@@ -63,6 +63,7 @@ function fakeEngines() {
   assert(r.content.some((c) => c.type === "image") && same(r.structuredContent, { n: 1 }), "results come back unchanged, images and structured content included");
   const ins = await s.instructions();
   assert(/Apps you may control: com.hnc.Discord, com.brave.Browser/.test(ins) && /OCU says: get state first/.test(ins), "instructions name the allowed apps and carry the engine's own");
+  assert(/finalize_tabs/.test(ins) && /Emulation\.setFocusEmulationEnabled/.test(ins), "instructions include fallback open-browser-use guidance when the engine sends none");
   assert(f.starts.apps === 1 && f.starts.tabs === 1, "each engine starts once per session");
   assert(/unknown tool open_url/.test(text(await s.callTool("open_url", { url: "x" }))), "hidden tools cannot be called");
 }
@@ -102,11 +103,18 @@ function fakeEngines() {
   const f = fakeEngines();
   const t = new Session(normalizeConfig({ tabs: { engine: "open-browser-use" }, engineIdleMinutes: 0 }, { appsSupported: false }), "t", { start: f.start });
   assert(same((await t.listTools()).map((x) => x.name), ["open_tab", "cdp", "click"]) && f.starts.apps === 0, "tabs only: no app engine, and open-browser-use keeps all its tools");
-  assert(/no app control here/.test(await t.instructions()), "tabs-only instructions say there is no app control");
+  const tabsIns = await t.instructions();
+  assert(/no app control here/.test(tabsIns) && /finalize_tabs/.test(tabsIns), "tabs-only instructions say there is no app control and carry fallback OBU guidance");
+  const customObu = new Session(normalizeConfig({ tabs: { engine: "open-browser-use" }, engineIdleMinutes: 0 }, { appsSupported: false }), "t", {
+    start: async () => ({ ...(await fakeEngines().start("tabs")), instructions: "OBU upstream instructions." }),
+  });
+  const customIns = await customObu.instructions();
+  assert(/OBU upstream instructions\./.test(customIns) && !/no session ID or profile arguments needed/.test(customIns), "upstream OBU instructions pass through without duplicating the fallback");
   const broken = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", {
     start: async (kind) => { if (kind === "tabs") throw new Error("open-browser-use not found"); return (await fakeEngines().start(kind)); },
   });
-  assert(same((await broken.listTools()).map((x) => x.name), ["list_apps", "get_app_state", "click"]) && /Browser tabs unavailable: open-browser-use not found/.test(await broken.instructions()), "an engine that cannot start leaves the other's tools and says why");
+  const brokenIns = await broken.instructions();
+  assert(same((await broken.listTools()).map((x) => x.name), ["list_apps", "get_app_state", "click"]) && /Browser tabs unavailable: open-browser-use not found/.test(brokenIns) && !/finalize_tabs/.test(brokenIns), "an engine that cannot start leaves the other's tools and says why without tab instructions");
   const idle = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", { start: f.start });
   await idle.callTool("open_tab", { url: "https://example.com" });
   await idle.stopEngines("idle");
@@ -118,7 +126,7 @@ function fakeEngines() {
   assert(a.obuSession !== b.obuSession && same(argsA.slice(0, 3), ["mcp", "--session-id", a.obuSession]) && argsA[3] === "--socket" && !argsA[4].includes("~"), "each session has its own open-browser-use session; obuSocket is passed on");
   assert(ocuChild({ ocuVisualCursor: true }, "x").env.OPEN_COMPUTER_USE_VISUAL_CURSOR === "1" && ocuChild({ ocuVisualCursor: false }, "x").env.OPEN_COMPUTER_USE_VISUAL_CURSOR === "0", "an explicit ocuVisualCursor sets the engine's own variable");
   assert(!("OPEN_COMPUTER_USE_VISUAL_CURSOR" in ocuChild({}, "x").env), "without ocuVisualCursor the engine keeps its own default (cursor on)");
-  for (const s of [t, broken, idle, a, b]) await s.close();
+  for (const s of [t, customObu, broken, idle, a, b]) await s.close();
   // Closed while an engine starts (HTTP eviction): the engine is stopped, and nothing starts later.
   let release;
   const gate = new Promise((r) => { release = r; });

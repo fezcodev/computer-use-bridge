@@ -180,7 +180,9 @@ Read the engines' documentation for how to use them. The bridge changes only thi
 - Every open-computer-use call names its app, which must be in `apps.allow` (by bundle ID or app
   name) and not on the hard-deny list; `list_apps` lists allowed apps only. An open-computer-use
   tool that takes no app could not be checked, so it is not offered.
-- Each client session has its own open-browser-use session, and so its own tab group.
+- Each client session has its own open-browser-use session, and so its own tab group. When
+  open-browser-use sends no MCP server instructions of its own, the bridge supplies a short
+  remote-tab lifecycle summary.
 - A client's `notifications/turn-ended` reaches open-computer-use, which then drops the turn's query
   indexes, cursor and agent-display windows. Clients that never send it (pi) get one after
   `turnEndSeconds` without a call.
