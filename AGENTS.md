@@ -7,22 +7,18 @@ control, and the **client**, the machine the agent runs on. Both need Node 20+ a
 
 ## Setting it up for a user
 
-The README's "Quick start" is the full procedure; follow it. In short:
+Follow the README's "Quick start". In short:
 
-1. **Ask first:** where the agent runs, which machine it should control, which apps agents may
-   control (macOS bundle IDs, from `osascript -e 'id of app "Slack"'`; never add apps they did not
-   name), which browser (`brave` or `chrome`), and which agent client (pi, Claude Code, Codex).
-2. **Homebrew install?** If `brew list computer-use-bridge` succeeds, the user has 0.x: follow the
-   README's "Upgrading from Homebrew (0.x)" instead of a fresh install, keeping its token.
-3. **Same machine?** If the agent runs on the machine it controls, do not install the bridge: set up
-   the engines directly (README, "Do you need the bridge?").
-4. **Prerequisites** (README, "Before you start"): Node 20+ on both machines (ask before installing
-   or switching Node), `npm i -g` without sudo (fix `EACCES` with an npm prefix in the home
-   directory, never `sudo npm`), the client reaching the server (Tailscale), and SSH key login from
-   client to server (on a Mac server, Remote Login). Check SSH with
-   `ssh -o BatchMode=yes <server> true` before going on; the user does any step needing a password,
-   sudo or a GUI.
-5. **Server:**
+1. **Ask first:** client and server machines, macOS app bundle IDs to allow (`osascript -e 'id of
+   app "Slack"'`; never add unrequested apps), browser (`brave` or `chrome`), and client (pi,
+   Claude Code, Codex).
+2. **Same machine or Homebrew 0.x?** Same-machine agents don't need the bridge (use the engines
+   directly). If `brew list computer-use-bridge` succeeds, follow the README's "Upgrading and
+   uninstalling" Homebrew note so the existing token is kept.
+3. **Prerequisites:** Node 20+ on both machines (ask before installing/switching Node), no-sudo
+   `npm i -g`, Tailscale/LAN reachability, and passwordless SSH (`ssh -o BatchMode=yes <server>
+   true`). Leave password, sudo, and GUI steps to the user.
+4. **Server:**
 
    ```bash
    npm i -g computer-use-bridge
@@ -31,29 +27,18 @@ The README's "Quick start" is the full procedure; follow it. In short:
    computer-use-bridge status --json
    ```
 
-   Exit 0 means ready; exit 3 means something needs attention. For the items under "Needs a
-   person", relay them to the user, then re-run `status --json` until `ok` is true:
-   - macOS: grant Accessibility and Screen Recording to Open Computer Use
-     (`open-computer-use doctor` opens the prompts).
-   - Add the Open Browser Use extension to the browser profile agents should use, then quit and
-     reopen the browser.
-   - Linux: `sudo loginctl enable-linger $USER`, so the service survives logout. Ask before using
-     sudo.
-6. **Client:** `computer-use-bridge connect <ssh-destination> --name <name>` registers it with pi
-   (without `--name`, the name is the server's hostname). For Claude Code or Codex, use
-   `connect <ssh-destination> --name <name> --print`, then the README's `claude mcp add` or
-   `codex mcp add` command; for Codex, the token's environment variable must be set where Codex
-   starts.
-7. **Verify:** after the user restarts or reloads the agent, call `list_apps` (when apps are on) and
-   `ping` (when tabs are on) through the new server.
+   Exit `0` = ready; exit `3` = relay any "Needs a person" items (macOS Accessibility/Screen
+   Recording via `open-computer-use doctor`, Open Browser Use extension + browser restart, or
+   `sudo loginctl enable-linger $USER` on Linux after asking), then re-run `status --json`.
+5. **Client:** `computer-use-bridge connect <ssh-host> --name <name>` for pi, or add `--print` and
+   run the README's `claude mcp add` / `codex mcp add` command.
+6. **Verify:** after agent reload, call `list_apps` (apps) and `ping` (tabs).
 
-Rules while doing this:
-
-- Never print, `cat`, echo or paste the token. `connect` moves it over SSH into a mode-600 file; the
-  README's client commands read it from that file.
-- Do not run any of it with `sudo`, and do not hand-edit the LaunchAgent or systemd unit: run
-  `setup --yes` again.
-- To remove it: `computer-use-bridge uninstall` on the server, then remove each client's entry.
+Rules:
+- Never print, `cat`, echo, or paste tokens.
+- Never run setup/install with `sudo`, and never hand-edit the LaunchAgent or systemd unit (re-run
+  `setup --yes`).
+- Removal: `computer-use-bridge uninstall` on the server, then remove each client entry.
 
 ## Working on the code
 
@@ -68,7 +53,7 @@ and setup/status/update/service.
 |---|---|
 | `bin/computer-use-bridge.mjs` | CLI entry. |
 | `src/config.mjs` | Arguments, config v2 (`apps`, `tabs`), 0.x migration, validation. |
-| `src/session.mjs` | One MCP session: starts the engines' MCP servers, passes their tools through, applies the app allowlist. |
+| `src/session.mjs` | One MCP session: engine processes, tool/instruction pass-through (with fallback OBU instructions when the engine sends none), app allowlist, and turn-end forwarding. |
 | `src/server.mjs` | HTTP (bearer token) and stdio transports, reverse SSH tunnels. |
 | `src/engines/mcp-child.mjs` | MCP client for an engine's stdio server. |
 | `src/engines/native.mjs` | How each engine's server is found and started. |
