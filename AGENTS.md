@@ -68,9 +68,10 @@ and setup/status/update/service.
   open-computer-use call through its `app` argument, and an open-computer-use tool without `app` is
   not offered; the HTTP token comparison stays constant-time. open-browser-use's tools pass
   through in full, by decision. `.github/pi/review.md` lists what review blocks on.
-- **Engine output contracts.** The bridge parses only `list_apps` lines, `doctor --json` and
-  open-browser-use's `info`; changing that needs a test in `dev/logic-test.mjs`. Bump an `ENGINES`
-  pin only after `dev/live-test.mjs` passes against the new version.
+- **Engine output contracts.** The bridge parses only `list_apps` lines, `doctor --json`,
+  `locked-use status --json` and open-browser-use's `info`; changing that needs a test in
+  `dev/logic-test.mjs`. Bump an `ENGINES` pin only after `dev/live-test.mjs` passes against the new
+  version.
 - **Config compatibility.** Older config files must keep loading: extend `migrateConfig`.
 - **Live tests never touch the user's running service.** `npm pack`, copy the tarball to the
   target, `npm i -g --prefix /tmp/cubtest <tgz>`, then `setup --yes --no-service --config

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { configPath, migrateConfig, normalizeConfig, parseArgs } from "../src/config.mjs";
 import { remoteCommand } from "../src/connect.mjs";
-import { extensionCheck, ocuPermissions } from "../src/engines/install.mjs";
+import { extensionCheck, ocuLockedUse, ocuPermissions } from "../src/engines/install.mjs";
 import { McpChild } from "../src/engines/mcp-child.mjs";
 import { obuChild, ocuChild } from "../src/engines/native.mjs";
 import { handle, readBody } from "../src/server.mjs";
@@ -428,6 +428,23 @@ console.log(JSON.stringify(out));
     assert(!r.ok && /Accessibility granted, Screen Recording missing/.test(r.what), "older doctor text output still parses");
     r = await ocu(`echo "segfault" >&2; exit 3`);
     assert(!r.ok && !r.human && /doctor failed: segfault/.test(r.what), "an unreadable doctor answer is a failure, not a permission prompt");
+
+    // locked-use status --json: enabled, not-installed (unlocked/locked), degraded, plugin mismatch, unreadable.
+    const lu = async (body) => ocuLockedUse({ ocuCommand: script(`lu${Math.random()}`, body) });
+    r = await lu(`echo '{"stage":"enabled","enabled":true,"available":true,"installedPluginVersion":"1.1.6","bundledPluginVersion":"1.1.6","session":{"state":"unlocked"}}'`);
+    assert(r.ok && !r.warn && /Locked Use: enabled \(plugin 1\.1\.6\)/.test(r.what), "locked-use status --json: enabled");
+    r = await lu(`echo '{"stage":"not-installed","enabled":false,"available":false,"brokerInstalled":false,"pluginInstalled":false,"bundledPluginVersion":"1.1.6","session":{"state":"unlocked"}}'`);
+    assert(r.ok && r.warn && r.human && /not enabled/.test(r.what) && !/currently locked/.test(r.what) && /locked-use enable/.test(r.fix), "locked-use status --json: not installed warns without failing status");
+    r = await lu(`echo '{"stage":"not-installed","enabled":false,"available":false,"brokerInstalled":false,"pluginInstalled":false,"session":{"state":"locked"}}'`);
+    assert(r.ok && r.warn && /\[screen currently locked\]/.test(r.what), "locked-use status --json: notes when the screen is currently locked");
+    r = await lu(`echo '{"stage":"unavailable","enabled":true,"available":false,"brokerInstalled":true,"pluginInstalled":true,"authenticationPolicyIntact":false,"clientApproved":true,"guardianAccessibility":false,"guardianInputMonitoring":true,"session":{"state":"unlocked"}}'`);
+    assert(r.ok && r.warn && /auth policy not intact/.test(r.what) && /Guardian Accessibility missing/.test(r.what), "locked-use status --json: unavailable lists missing requirements");
+    r = await lu(`echo '{"stage":"enabled","enabled":true,"available":true,"installedPluginVersion":"1.1.5","bundledPluginVersion":"1.1.6","session":{"state":"unlocked"}}'`);
+    assert(r.ok && r.warn && /plugin 1\.1\.5 differs from bundled 1\.1\.6/.test(r.what) && /locked-use disable && open-computer-use locked-use enable/.test(r.fix), "locked-use status --json: plugin version mismatch warns to reinstall");
+    r = await lu(`echo "unknown subcommand" >&2; exit 2`);
+    assert(r.ok && r.warn && /status unavailable \(unknown subcommand\)/.test(r.what), "locked-use status --json: unreadable output warns without failing status");
+    r = await lu(`echo '{}'`);
+    assert(r.ok && r.warn && /unexpected status output/.test(r.what), "locked-use status --json: unexpected JSON shape warns without failing status");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

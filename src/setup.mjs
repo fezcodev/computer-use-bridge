@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface as createPrompt } from "node:readline/promises";
 import { CONFIG_DIR, DEFAULT_CONFIG, DEFAULT_PORT, HARD_DENY, NAME, VERSION, expand, lastLine, readJson, run, say, sleep, writePrivate } from "./common.mjs";
 import { APP_ENGINES, BROWSER_IDS, checkTunnel, configPath, migrateConfig, normalizeConfig } from "./config.mjs";
-import { ENGINES, engineCheck, extensionCheck, installedVersion, npmInstall, npmPath, OBU_STORE, obuManifest, obuManifestCheck, ocuOnboard, ocuPermissions, registerObuHost } from "./engines/install.mjs";
+import { ENGINES, engineCheck, extensionCheck, installedVersion, npmInstall, npmPath, OBU_STORE, obuManifest, obuManifestCheck, ocuLockedUse, ocuOnboard, ocuPermissions, registerObuHost } from "./engines/install.mjs";
 import { binScript, brewServiceInstalled, installService, linger, logHint, removeService, serviceCommand, serviceState, stopBrewService } from "./service.mjs";
 
 // ---------- setup, status and update ----------
@@ -97,7 +97,10 @@ export async function checks(cfg) {
   out.push(nodeMajor >= 20 ? { ok: true, what: `Node ${process.versions.node} (${process.execPath})` } : { ok: false, what: `Node ${process.versions.node} is too old`, fix: "install Node 20 or later" });
   if (cfg.appsOn) {
     out.push(engineCheck("open-computer-use", cfg));
-    if (installedVersion("open-computer-use", cfg)) out.push(await ocuPermissions(cfg));
+    if (installedVersion("open-computer-use", cfg)) {
+      out.push(await ocuPermissions(cfg));
+      out.push(await ocuLockedUse(cfg));
+    }
   }
   if (cfg.appsOn === false) out.push({ ok: true, what: MAC ? "apps: off" : `apps: off (app control needs macOS; ${process.platform} serves browser tabs)` });
   if (cfg.tabsOn) {
