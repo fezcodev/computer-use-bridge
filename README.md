@@ -198,6 +198,8 @@ stdio` over SSH instead.
 - **Extension not connected:** ensure the browser is open with the extension enabled, then quit and
   reopen it. With multiple browsers, set `obuSocket`.
 - **`app not allowed`:** add the bundle ID to `apps.allow` and restart (`setup --yes`).
+- **Screen lock blocks app control:** run `open-computer-use locked-use enable` on the Mac (requires
+  an admin prompt and OCU Guardian permissions); `computer-use-bridge status` reports its state.
 
 ## Development
 

@@ -18,8 +18,9 @@ Blocking, in this repo:
 - **Secrets.** The token (or any credential) printed, logged, put in a URL, written to a file
   readable by other users, or committed. Files holding it must be mode 600.
 - **Engine output contracts.** Parsing of what the engines return (`list_apps` lines, `doctor`
-  permission output, open-browser-use `info`) changed without a test in `dev/logic-test.mjs`, or an
-  engine version pin changed without saying what was checked against the new version.
+  permission output, `locked-use status --json`, open-browser-use `info`) changed without a test in
+  `dev/logic-test.mjs`, or an engine version pin changed without saying what was checked against the
+  new version.
 - **Config compatibility.** A change that makes an existing config fail to load or change meaning
   without a migration (`setup` rewrites old configs; `serve` must keep reading them).
 - **Install and service safety.** `setup`, `update` or `connect` running anything with `sudo`,

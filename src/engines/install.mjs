@@ -118,4 +118,60 @@ export async function ocuPermissions(cfg) {
 }
 export const ocuOnboard = (cfg) => run(findOcu(cfg), ["doctor"], 60_000);
 
+// locked-use status --json (1.1+): opt-in macOS feature that lets open-computer-use operate while
+// the screen is locked. Advisory (ok: true, warn: true when off or degraded) so unlocked setups
+// still pass setup and status.
+export async function ocuLockedUse(cfg) {
+  const r = await run(findOcu(cfg), ["locked-use", "status", "--json"], 30_000);
+  let j;
+  try {
+    j = JSON.parse(r.stdout);
+  } catch {
+    return {
+      ok: true, warn: true,
+      what: `open-computer-use Locked Use: status unavailable (${lastLine(r.stderr || r.stdout) || `exit ${r.code}`})`,
+      fix: 'run "open-computer-use locked-use status" on this Mac',
+    };
+  }
+  if (!j || typeof j !== "object" || typeof j.available !== "boolean") {
+    return {
+      ok: true, warn: true,
+      what: "open-computer-use Locked Use: unexpected status output",
+      fix: 'run "open-computer-use locked-use status" on this Mac',
+    };
+  }
+  const lockedNote = j.session?.state === "locked" ? " [screen currently locked]" : "";
+  const installed = typeof j.installedPluginVersion === "string" && j.installedPluginVersion ? j.installedPluginVersion : null;
+  const bundled = typeof j.bundledPluginVersion === "string" && j.bundledPluginVersion ? j.bundledPluginVersion : null;
+  const versionMismatch = installed && bundled && installed !== bundled;
+  if (j.available && !versionMismatch) {
+    return { ok: true, what: `open-computer-use Locked Use: enabled${installed ? ` (plugin ${installed})` : ""}${lockedNote}` };
+  }
+  if (versionMismatch) {
+    return {
+      ok: true, warn: true, human: true,
+      what: `open-computer-use Locked Use: ${j.available ? "enabled" : j.stage || "unavailable"}, plugin ${installed} differs from bundled ${bundled}${lockedNote}`,
+      fix: 'run "open-computer-use locked-use disable && open-computer-use locked-use enable" on this Mac',
+    };
+  }
+  if (j.stage === "not-installed" || (!j.enabled && !j.brokerInstalled && !j.pluginInstalled)) {
+    return {
+      ok: true, warn: true, human: true,
+      what: `open-computer-use Locked Use: not enabled (screen lock blocks app control)${lockedNote}`,
+      fix: 'optional: run "open-computer-use locked-use enable" on this Mac to allow app control while locked',
+    };
+  }
+  const issues = [];
+  if (!j.enabled) issues.push("disabled");
+  if (j.authenticationPolicyIntact === false) issues.push("auth policy not intact");
+  if (j.clientApproved === false) issues.push("client not approved");
+  if (j.guardianAccessibility === false) issues.push("Guardian Accessibility missing");
+  if (j.guardianInputMonitoring === false) issues.push("Guardian Input Monitoring missing");
+  return {
+    ok: true, warn: true, human: true,
+    what: `open-computer-use Locked Use: ${j.stage || "unavailable"}${issues.length ? ` (${issues.join(", ")})` : ""}${lockedNote}`,
+    fix: 'run "open-computer-use locked-use status" on this Mac (or "open-computer-use locked-use enable" to repair)',
+  };
+}
+
 export const browserId = (cfg) => BROWSER_IDS[cfg.tabs?.browser ?? "brave"];
