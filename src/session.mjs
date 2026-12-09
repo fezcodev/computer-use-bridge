@@ -38,6 +38,7 @@ export class Session {
     this.engines = new Map(); // kind -> running McpChild
     this.starting = new Map();
     this.catalog = null; // tool name -> { kind, tool }
+    this.loadingCatalog = null;
     this.lastUsed = Date.now();
     this.busy = 0;
     this.turnOpen = false; // an open-computer-use call since the last turn end
@@ -107,39 +108,44 @@ export class Session {
 
   // The engines' tools. open-computer-use tools are offered only if they take an app, so a tool
   // added upstream that the allowlist cannot check stays hidden.
-  async loadCatalog() {
+  loadCatalog() {
     // A catalog missing an engine that failed to start is rebuilt after catalogRetryMs, not kept for the session.
-    if (this.catalog && (this.catalogComplete || Date.now() - this.catalogAt < this.catalogRetryMs)) return this.catalog;
-    const catalog = new Map();
-    const instructions = [];
-    let complete = true;
-    for (const kind of this.kinds) {
-      let c;
-      try { c = await this.engine(kind); } catch (e) {
-        complete = false;
-        log(`[${this.label}] ${kind} engine unavailable: ${e.message}`);
-        instructions.push(`(${kind === "apps" ? "App control" : "Browser tabs"} unavailable: ${e.message})`);
-        continue;
-      }
-      if (c.instructions) instructions.push(c.instructions);
-      else if (kind === "tabs") instructions.push(OBU_FALLBACK_INSTRUCTIONS);
-      for (const tool of c.tools) {
-        if (kind === "apps" && tool.name !== "list_apps" && !tool.inputSchema?.properties?.app) {
-          log(`[${this.label}] hiding open-computer-use tool ${tool.name}: it takes no app to check`);
-          continue;
+    if (this.catalog && (this.catalogComplete || Date.now() - this.catalogAt < this.catalogRetryMs)) return Promise.resolve(this.catalog);
+    if (!this.loadingCatalog) {
+      this.loadingCatalog = (async () => {
+        const catalog = new Map();
+        const instructions = [];
+        let complete = true;
+        for (const kind of this.kinds) {
+          let c;
+          try { c = await this.engine(kind); } catch (e) {
+            complete = false;
+            log(`[${this.label}] ${kind} engine unavailable: ${e.message}`);
+            instructions.push(`(${kind === "apps" ? "App control" : "Browser tabs"} unavailable: ${e.message})`);
+            continue;
+          }
+          if (c.instructions) instructions.push(c.instructions);
+          else if (kind === "tabs") instructions.push(OBU_FALLBACK_INSTRUCTIONS);
+          for (const tool of c.tools) {
+            if (kind === "apps" && tool.name !== "list_apps" && !tool.inputSchema?.properties?.app) {
+              log(`[${this.label}] hiding open-computer-use tool ${tool.name}: it takes no app to check`);
+              continue;
+            }
+            if (catalog.has(tool.name)) {
+              log(`[${this.label}] hiding ${kind} tool ${tool.name}: the name is taken`);
+              continue;
+            }
+            catalog.set(tool.name, { kind, tool });
+          }
         }
-        if (catalog.has(tool.name)) {
-          log(`[${this.label}] hiding ${kind} tool ${tool.name}: the name is taken`);
-          continue;
-        }
-        catalog.set(tool.name, { kind, tool });
-      }
+        this.instructionText = instructions.join("\n\n");
+        this.catalog = catalog;
+        this.catalogComplete = complete;
+        this.catalogAt = Date.now();
+        return catalog;
+      })().finally(() => { this.loadingCatalog = null; });
     }
-    this.instructionText = instructions.join("\n\n");
-    this.catalog = catalog;
-    this.catalogComplete = complete;
-    this.catalogAt = Date.now();
-    return catalog;
+    return this.loadingCatalog;
   }
 
   async instructions() {
@@ -179,7 +185,8 @@ export class Session {
     this.busy++;
     clearTimeout(this.turnTimer);
     try {
-      const entry = (await this.loadCatalog()).get(name);
+      // Cached tools bypass loadCatalog so a broken sibling engine never stalls a working one.
+      const entry = this.catalog?.get(name) ?? (await this.loadCatalog()).get(name);
       if (!entry) throw new BadInput(`unknown tool ${name}`);
       // A new app call starts the next turn, which the idle timer ends; tab calls leave a held end.
       if (entry.kind === "apps") {
