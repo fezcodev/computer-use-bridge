@@ -118,6 +118,9 @@ export class Tunnel {
   }
 }
 
+// The least recently used session with no request or call in flight, or undefined when every session is busy.
+export const oldestIdle = (sessions) => [...sessions].filter(([, s]) => !s.busy && !s.inFlight).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0]?.[0];
+
 // Counts bytes and decodes once at the end: a UTF-8 character can straddle chunks. null: over
 // limit. Reads to the end either way: leaving the loop early resets the socket before a 413 is sent.
 export async function readBody(req, limit = 1_000_000) {
@@ -144,7 +147,7 @@ export function runHttp(cfg) {
     res.writeHead(status, { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers });
     res.end(body === undefined ? undefined : JSON.stringify(body));
   };
-  const rpcError = (code, message) => ({ jsonrpc: "2.0", id: null, error: { code, message } });
+  const rpcError = (code, message, id = null) => ({ jsonrpc: "2.0", id, error: { code, message } });
   const closeSession = (sid, why) => {
     const s = sessions.get(sid);
     if (!s) return;
@@ -155,7 +158,7 @@ export function runHttp(cfg) {
 
   setInterval(() => {
     const cutoff = Date.now() - cfg.idleMinutes * 60_000;
-    for (const [sid, s] of sessions) if (s.lastUsed < cutoff) closeSession(sid, "idle");
+    for (const [sid, s] of sessions) if (!s.busy && !s.inFlight && s.lastUsed < cutoff) closeSession(sid, "idle");
   }, 60_000).unref();
 
   const server = createServer(async (req, res) => {
@@ -187,7 +190,8 @@ export function runHttp(cfg) {
     let headers = {};
     if (msg.method === "initialize") {
       while (sessions.size >= cfg.maxSessions) {
-        const [oldest] = [...sessions].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+        const oldest = oldestIdle(sessions);
+        if (!oldest) return reply(res, 503, rpcError(-32000, `all ${sessions.size} sessions are busy; retry when one finishes`, msg.id ?? null));
         closeSession(oldest, "evicted");
       }
       const newId = randomUUID();
@@ -200,9 +204,15 @@ export function runHttp(cfg) {
       if (!session) return reply(res, sid ? 404 : 400, rpcError(-32000, sid ? "unknown session" : "missing Mcp-Session-Id"));
     }
     session.lastUsed = Date.now();
-    const out = await handle(session, msg);
-    if (!out) return reply(res, 202, undefined, headers);
-    return reply(res, 200, out, headers);
+    session.inFlight = (session.inFlight ?? 0) + 1;
+    try {
+      const out = await handle(session, msg);
+      if (!out) return reply(res, 202, undefined, headers);
+      return reply(res, 200, out, headers);
+    } finally {
+      session.inFlight--;
+      session.lastUsed = Date.now();
+    }
   });
   server.on("error", (e) => { log(`listen failed: ${e.message}`); process.exit(1); });
   const tunnels = cfg.tunnels.map((t) => new Tunnel(t, cfg));

@@ -12,7 +12,7 @@ import { remoteCommand } from "../src/connect.mjs";
 import { extensionCheck, ocuLockedUse, ocuPermissions } from "../src/engines/install.mjs";
 import { McpChild } from "../src/engines/mcp-child.mjs";
 import { obuChild, ocuChild } from "../src/engines/native.mjs";
-import { handle, readBody } from "../src/server.mjs";
+import { handle, oldestIdle, readBody } from "../src/server.mjs";
 import { launchdReload, plist, stableNode, unit, versionedNode } from "../src/service.mjs";
 import { uninstall, uninstallFiles } from "../src/setup.mjs";
 import { Session, parseAppLine } from "../src/session.mjs";
@@ -115,6 +115,59 @@ function fakeEngines() {
   });
   const brokenIns = await broken.instructions();
   assert(same((await broken.listTools()).map((x) => x.name), ["list_apps", "get_app_state", "click"]) && /Browser tabs unavailable: open-browser-use not found/.test(brokenIns) && !/finalize_tabs/.test(brokenIns), "an engine that cannot start leaves the other's tools and says why without tab instructions");
+  let obuUp = false;
+  const flaky = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", {
+    catalogRetryMs: 0,
+    start: async (kind) => { if (kind === "tabs" && !obuUp) throw new Error("open-browser-use not found"); return (await fakeEngines().start(kind)); },
+  });
+  const before = (await flaky.listTools()).map((x) => x.name);
+  obuUp = true;
+  const after = (await flaky.listTools()).map((x) => x.name);
+  assert(!before.includes("open_tab") && after.includes("open_tab") && !/unavailable/.test(await flaky.instructions()), "an engine that failed to start is retried on a later listing rather than missing for the session");
+  const fc = fakeEngines();
+  const cached = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", { start: fc.start, catalogRetryMs: 0 });
+  await cached.listTools();
+  await cached.listTools();
+  assert(fc.starts.apps === 1 && fc.starts.tabs === 1, "a complete catalog is kept: engines start once");
+  let brokenStarts = 0;
+  let siblingUp = false;
+  const partial = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", {
+    catalogRetryMs: 0,
+    start: async (kind) => { if (kind === "tabs") { brokenStarts++; if (!siblingUp) throw new Error("open-browser-use hung"); } return (await fakeEngines().start(kind)); },
+  });
+  await partial.listTools();
+  const okCall = await partial.callTool("click", { app: "Discord", element_index: "1" });
+  assert(!okCall.isError && brokenStarts === 1, "calling a working engine's tool does not retry a broken sibling engine");
+  siblingUp = true;
+  const recoveredCall = await partial.callTool("open_tab", { url: "https://example.com" });
+  assert(!recoveredCall.isError && brokenStarts === 2, "calling a missing tool retries a partial catalog and picks up a recovered engine");
+  let backoffStarts = 0;
+  let backoffUp = false;
+  const backoff = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", {
+    catalogRetryMs: 80,
+    start: async (kind) => { if (kind === "tabs") { backoffStarts++; if (!backoffUp) throw new Error("down"); } return (await fakeEngines().start(kind)); },
+  });
+  await backoff.listTools();
+  backoffUp = true;
+  const within = (await backoff.listTools()).map((x) => x.name);
+  await new Promise((r) => setTimeout(r, 100));
+  const afterBackoff = (await backoff.listTools()).map((x) => x.name);
+  assert(!within.includes("open_tab") && backoffStarts === 2 && afterBackoff.includes("open_tab"), "partial-catalog retries are suppressed inside catalogRetryMs and run after it");
+  let sfStarts = 0;
+  let releaseSf;
+  let sfGate = Promise.resolve();
+  const sf = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", {
+    catalogRetryMs: 0,
+    start: async (kind) => { if (kind === "tabs") { sfStarts++; await sfGate; throw new Error("down"); } return (await fakeEngines().start(kind)); },
+  });
+  await sf.listTools();
+  sfGate = new Promise((r) => { releaseSf = r; });
+  const lp1 = sf.loadCatalog();
+  const lp2 = sf.loadCatalog();
+  releaseSf();
+  const [cat1, cat2] = await Promise.all([lp1, lp2]);
+  assert(lp1 === lp2 && cat1 === cat2 && sfStarts === 2, "concurrent partial-catalog rebuilds share one single-flight loadCatalog");
+  for (const s of [flaky, cached, partial, backoff, sf]) await s.close();
   const idle = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", { start: f.start });
   await idle.callTool("open_tab", { url: "https://example.com" });
   await idle.stopEngines("idle");
@@ -461,23 +514,76 @@ console.log(JSON.stringify(out));
   const big = Buffer.from("é".repeat(6));
   assert(await readBody(Readable.from([big]), 11) === null && await readBody(Readable.from([big]), 12) === "é".repeat(6), "the size limit counts bytes, not characters");
 
-  // Through the real HTTP server: an oversized POST gets its 413 rather than a reset connection.
+  const sess = (lastUsed, busy, inFlight = 0) => ({ lastUsed, busy, inFlight });
+  assert(oldestIdle(new Map([["a", sess(1, 1)], ["b", sess(3, 0)], ["c", sess(2, 0)]])) === "c", "eviction picks the least recently used session with no call in flight");
+  assert(oldestIdle(new Map([["a", sess(1, 1)], ["b", sess(2, 2)]])) === undefined, "eviction finds nothing when every session is mid-call");
+  assert(oldestIdle(new Map([["a", sess(1, 0, 1)], ["b", sess(2, 0, 0)]])) === "b", "eviction skips a session with an HTTP request in flight");
+
+  // Through the real HTTP server: oversized POSTs get 413, and eviction returns 503 while sessions
+  // are mid-initialize or mid-call.
   const dir = mkdtempSync(join(tmpdir(), "cub-http-"));
   const port = 47900 + Math.floor(Math.random() * 90);
+  const fakeObuScript = join(dir, "fake-obu.mjs");
+  const fakeObuBin = join(dir, "fake-obu");
+  writeFileSync(fakeObuScript, `
+import { existsSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const dir = process.argv[2];
+const out = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+const wait = (flag, go, fn) => {
+  writeFileSync(flag, "1");
+  const t = setInterval(() => { if (existsSync(go)) { clearInterval(t); fn(); } }, 10);
+  t.unref();
+};
+createInterface({ input: process.stdin }).on("line", (l) => {
+  const m = JSON.parse(l);
+  if (m.method === "initialize") return wait(dir + "/init-started", dir + "/init-go", () => out({ jsonrpc: "2.0", id: m.id, result: { serverInfo: { name: "fake-obu", version: "1.0" }, capabilities: { tools: {} } } }));
+  if (m.method === "tools/list") return out({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "slow", inputSchema: { type: "object" } }] } });
+  if (m.method === "tools/call") return wait(dir + "/call-started", dir + "/call-go", () => out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "done" }], isError: false } }));
+});
+`);
+  writeFileSync(fakeObuBin, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fakeObuScript)} ${JSON.stringify(dir)} "$@"\n`, { mode: 0o755 });
   writeFileSync(join(dir, "token"), "t".repeat(40), { mode: 0o600 });
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ host: "127.0.0.1", port, tokenFile: join(dir, "token"), apps: { engine: "off" }, tabs: { engine: "open-browser-use", browser: "brave" } }));
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ host: "127.0.0.1", port, maxSessions: 1, tokenFile: join(dir, "token"), apps: { engine: "off" }, tabs: { engine: "open-browser-use", browser: "brave" }, obuCommand: fakeObuBin }));
   const srv = spawn(process.execPath, [new URL("../bin/computer-use-bridge.mjs", import.meta.url).pathname, "serve", "--config", join(dir, "config.json")], { stdio: ["ignore", "ignore", "pipe"] });
   try {
     await new Promise((resolve, reject) => { srv.stderr.on("data", (d) => /serving on/.test(d) && resolve()); srv.on("exit", (c) => reject(new Error(`serve exited ${c}`))); });
-    const post = (bytes) => new Promise((resolve) => {
-      const q = httpRequest({ host: "127.0.0.1", port, path: "/mcp", method: "POST", headers: { Authorization: `Bearer ${"t".repeat(40)}`, "Content-Type": "application/json" } }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode)); });
-      q.on("error", (e) => resolve(e.code));
+    const send = (bytes, extra = {}) => new Promise((resolve) => {
+      const q = httpRequest({ host: "127.0.0.1", port, path: "/mcp", method: "POST", headers: { Authorization: `Bearer ${"t".repeat(40)}`, "Content-Type": "application/json", ...extra } }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+      });
+      q.on("error", (e) => resolve({ status: e.code, headers: {}, body: "" }));
       q.end(bytes);
     });
+    const post = (bytes) => send(bytes).then((r) => r.status);
+    const rpc = (msg, sid) => send(Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...msg })), sid ? { "Mcp-Session-Id": sid } : {}).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) : null }));
+    const waitFile = async (p) => { for (let i = 0; i < 200 && !existsSync(p); i++) await new Promise((r) => setTimeout(r, 10)); if (!existsSync(p)) throw new Error(`timed out waiting for ${p}`); };
     const codes = [];
     for (let i = 0; i < 10; i++) codes.push(await post(Buffer.alloc(1_500_000, 97)));
     assert(codes.every((c) => c === 413), `oversized POSTs get 413, not a reset (${[...new Set(codes)].join(", ")})`);
     assert(await post(Buffer.from("{")) === 400, "the server still answers after oversized POSTs");
+
+    // Mid-initialize session cannot be evicted; a concurrent initialize gets 503 with its request id.
+    const init1 = rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    await waitFile(join(dir, "init-started"));
+    const busyInit = await rpc({ id: 2, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    writeFileSync(join(dir, "init-go"), "1");
+    const r1 = await init1;
+    const sid1 = r1.headers["mcp-session-id"];
+    assert(busyInit.status === 503 && busyInit.json?.id === 2 && r1.status === 200 && !!sid1 && !/session is closed/.test(r1.json?.result?.instructions ?? ""), "HTTP initialize returns 503 instead of evicting a session mid-initialize");
+
+    // Mid-call session cannot be evicted; once idle, a new initialize evicts it.
+    const slowCall = rpc({ id: 3, method: "tools/call", params: { name: "slow", arguments: {} } }, sid1);
+    await waitFile(join(dir, "call-started"));
+    const busyCall = await rpc({ id: 4, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    writeFileSync(join(dir, "call-go"), "1");
+    const callRes = await slowCall;
+    assert(busyCall.status === 503 && busyCall.json?.id === 4 && callRes.status === 200 && text(callRes.json?.result) === "done", "HTTP initialize returns 503 while every session is mid-call, and the call finishes intact");
+    const r2 = await rpc({ id: 5, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+    const oldPing = await rpc({ id: 6, method: "ping" }, sid1);
+    assert(r2.status === 200 && r2.headers["mcp-session-id"] && r2.headers["mcp-session-id"] !== sid1 && oldPing.status === 404, "once the call finishes, a new initialize evicts the idle session");
   } finally {
     srv.kill();
     rmSync(dir, { recursive: true, force: true });

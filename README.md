@@ -108,7 +108,7 @@ apply manual edits and restart the service.
 | `tabs.browser` | `brave` or `chrome` (where `setup` registers the native messaging host). |
 | `tunnels` | Reverse SSH tunnels, e.g. `[{"ssh": "devvm", "remotePort": 47801}]`. |
 | `idleMinutes` | Close idle client sessions after N minutes (default `30`). |
-| `maxSessions` | Max concurrent client sessions; oldest idle is evicted (default `4`). |
+| `maxSessions` | Max concurrent client sessions; the least recently used one with no call in flight is evicted, and a new session gets `503` while every one is mid-call (default `4`). |
 | `engineIdleMinutes` | Stop a session's engines after N idle minutes; next call restarts them (default `10`; `0` never). |
 | `turnEndSeconds` | Auto-send `notifications/turn-ended` to open-computer-use after N idle seconds for clients that don't send it (default `120`; `0` never). |
 | `ocuVisualCursor` | `false` hides open-computer-use's on-screen cursor; unset keeps the engine default (on). |
