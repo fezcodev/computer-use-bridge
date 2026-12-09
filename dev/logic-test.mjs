@@ -12,7 +12,7 @@ import { remoteCommand } from "../src/connect.mjs";
 import { extensionCheck, ocuLockedUse, ocuPermissions } from "../src/engines/install.mjs";
 import { McpChild } from "../src/engines/mcp-child.mjs";
 import { obuChild, ocuChild } from "../src/engines/native.mjs";
-import { handle, readBody } from "../src/server.mjs";
+import { handle, oldestIdle, readBody } from "../src/server.mjs";
 import { launchdReload, plist, stableNode, unit, versionedNode } from "../src/service.mjs";
 import { uninstall, uninstallFiles } from "../src/setup.mjs";
 import { Session, parseAppLine } from "../src/session.mjs";
@@ -115,6 +115,22 @@ function fakeEngines() {
   });
   const brokenIns = await broken.instructions();
   assert(same((await broken.listTools()).map((x) => x.name), ["list_apps", "get_app_state", "click"]) && /Browser tabs unavailable: open-browser-use not found/.test(brokenIns) && !/finalize_tabs/.test(brokenIns), "an engine that cannot start leaves the other's tools and says why without tab instructions");
+  let obuUp = false;
+  const flaky = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", {
+    catalogRetryMs: 0,
+    start: async (kind) => { if (kind === "tabs" && !obuUp) throw new Error("open-browser-use not found"); return (await fakeEngines().start(kind)); },
+  });
+  const before = (await flaky.listTools()).map((x) => x.name);
+  obuUp = true;
+  const after = (await flaky.listTools()).map((x) => x.name);
+  assert(!before.includes("open_tab") && after.includes("open_tab") && !/unavailable/.test(await flaky.instructions()), "an engine that failed to start is retried on a later listing rather than missing for the session");
+  const fc = fakeEngines();
+  const cached = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", { start: fc.start, catalogRetryMs: 0 });
+  await cached.listTools();
+  await cached.listTools();
+  assert(fc.starts.apps === 1 && fc.starts.tabs === 1, "a complete catalog is kept: engines start once");
+  await flaky.close();
+  await cached.close();
   const idle = new Session(macConfig({ apps: { engine: "open-computer-use", allow: ["com.hnc.Discord"] }, tabs: { engine: "open-browser-use" } }), "t", { start: f.start });
   await idle.callTool("open_tab", { url: "https://example.com" });
   await idle.stopEngines("idle");
@@ -460,6 +476,10 @@ console.log(JSON.stringify(out));
   assert(body === json, "a character split across chunks decodes intact");
   const big = Buffer.from("é".repeat(6));
   assert(await readBody(Readable.from([big]), 11) === null && await readBody(Readable.from([big]), 12) === "é".repeat(6), "the size limit counts bytes, not characters");
+
+  const sess = (lastUsed, busy) => ({ lastUsed, busy });
+  assert(oldestIdle(new Map([["a", sess(1, 1)], ["b", sess(3, 0)], ["c", sess(2, 0)]])) === "c", "eviction picks the least recently used session with no call in flight");
+  assert(oldestIdle(new Map([["a", sess(1, 1)], ["b", sess(2, 2)]])) === undefined, "eviction finds nothing when every session is mid-call");
 
   // Through the real HTTP server: an oversized POST gets its 413 rather than a reset connection.
   const dir = mkdtempSync(join(tmpdir(), "cub-http-"));

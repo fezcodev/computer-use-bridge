@@ -120,6 +120,9 @@ export class Tunnel {
 
 // Counts bytes and decodes once at the end: a UTF-8 character can straddle chunks. null: over
 // limit. Reads to the end either way: leaving the loop early resets the socket before a 413 is sent.
+// The least recently used session with no call in flight, or undefined when every session is busy.
+export const oldestIdle = (sessions) => [...sessions].filter(([, s]) => !s.busy).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0]?.[0];
+
 export async function readBody(req, limit = 1_000_000) {
   const chunks = [];
   let size = 0;
@@ -155,7 +158,7 @@ export function runHttp(cfg) {
 
   setInterval(() => {
     const cutoff = Date.now() - cfg.idleMinutes * 60_000;
-    for (const [sid, s] of sessions) if (s.lastUsed < cutoff) closeSession(sid, "idle");
+    for (const [sid, s] of sessions) if (!s.busy && s.lastUsed < cutoff) closeSession(sid, "idle");
   }, 60_000).unref();
 
   const server = createServer(async (req, res) => {
@@ -187,7 +190,8 @@ export function runHttp(cfg) {
     let headers = {};
     if (msg.method === "initialize") {
       while (sessions.size >= cfg.maxSessions) {
-        const [oldest] = [...sessions].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+        const oldest = oldestIdle(sessions);
+        if (!oldest) return reply(res, 503, rpcError(-32000, `all ${sessions.size} sessions are mid-call; retry when one finishes`));
         closeSession(oldest, "evicted");
       }
       const newId = randomUUID();

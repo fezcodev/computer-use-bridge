@@ -27,8 +27,9 @@ export const OBU_FALLBACK_INSTRUCTIONS = [
 // pass through unchanged. The bridge adds only the app allowlist: every open-computer-use call
 // names its app, which must be allowed; list_apps shows allowed apps only.
 export class Session {
-  constructor(cfg, label, { start } = {}) {
+  constructor(cfg, label, { start, catalogRetryMs = 30_000 } = {}) {
     this.cfg = cfg;
+    this.catalogRetryMs = catalogRetryMs;
     this.label = label;
     // Kept for the life of the session, so its tab group survives engine restarts.
     this.obuSession = `${NAME}-${randomUUID().slice(0, 8)}`;
@@ -107,12 +108,15 @@ export class Session {
   // The engines' tools. open-computer-use tools are offered only if they take an app, so a tool
   // added upstream that the allowlist cannot check stays hidden.
   async loadCatalog() {
-    if (this.catalog) return this.catalog;
+    // A catalog missing an engine that failed to start is rebuilt after catalogRetryMs, not kept for the session.
+    if (this.catalog && (this.catalogComplete || Date.now() - this.catalogAt < this.catalogRetryMs)) return this.catalog;
     const catalog = new Map();
     const instructions = [];
+    let complete = true;
     for (const kind of this.kinds) {
       let c;
       try { c = await this.engine(kind); } catch (e) {
+        complete = false;
         log(`[${this.label}] ${kind} engine unavailable: ${e.message}`);
         instructions.push(`(${kind === "apps" ? "App control" : "Browser tabs"} unavailable: ${e.message})`);
         continue;
@@ -133,6 +137,8 @@ export class Session {
     }
     this.instructionText = instructions.join("\n\n");
     this.catalog = catalog;
+    this.catalogComplete = complete;
+    this.catalogAt = Date.now();
     return catalog;
   }
 
