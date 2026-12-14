@@ -33,9 +33,11 @@ export async function windows({ call: send, check, rpc, tools }) {
       const { matches, window_id } = JSON.parse(r.text);
       if (window_id === id && matches.length === 1) return matches[0].index;
     };
+    const only = (r, i, field = `Initial ${i}`) =>
+      !r.isError && r.text.includes(field) && !r.text.includes(`Initial ${1 - i}`);
     for (const i of [0, 1]) {
       const r = await state(ids[i]);
-      check(`observe only window ${i}`, !r.isError && r.text.includes(`Initial ${i}`) && !r.text.includes(`Initial ${1 - i}`), r);
+      check(`observe only window ${i}`, only(r, i), r);
     }
     // Both buttons have the same name. Query the opposite window from the last observation.
     const button = await query(ids[0], "Count 0");
@@ -43,14 +45,14 @@ export async function windows({ call: send, check, rpc, tools }) {
     check("query button in first window", b != null, button);
     if (b != null) {
       const click = await call("click", { app, element_index: String(b), click_method: "accessibility" });
-      check("click read-back follows first window", !click.isError && click.text.includes("Count 1") && click.text.includes("Initial 0"), click);
+      check("click read-back follows first window", only(click, 0) && click.text.includes("Count 1"), click);
     }
     const field = await query(ids[1], "Initial 1");
     const f = index(field, ids[1]);
     check("query field in second window", f != null, field);
     if (f != null) {
       const write = await call("set_value", { app, element_index: String(f), value: "Edited" });
-      check("edit read-back follows second window", !write.isError && write.text.includes("Edited") && write.text.includes("Count 0"), write);
+      check("edit read-back follows second window", only(write, 1, "Edited") && write.text.includes("Count 0"), write);
     }
     const stale = index(await query(ids[1], "Count 0"), ids[1]);
     await rpc("notifications/turn-ended", {}, true);
@@ -58,7 +60,7 @@ export async function windows({ call: send, check, rpc, tools }) {
     const expired = await call("click", { app, element_index: String(stale), click_method: "accessibility" });
     check("turn end invalidates old index", expired.isError && /expired|no longer available/.test(expired.text), expired);
     const fresh = await state(ids[1]);
-    check("reobserve same window after turn end", !fresh.isError && fresh.text.includes("Edited"), fresh);
+    check("reobserve same window after turn end", only(fresh, 1, "Edited"), fresh);
     const invalid = await state(2147483647);
     check("unknown window rejected without fallback", invalid.isError && /window/i.test(invalid.text), invalid);
   } finally {
