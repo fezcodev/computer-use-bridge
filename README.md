@@ -60,17 +60,18 @@ The first run per version builds a native Swift app using Apple's Command Line T
 (`xcode-select --install` if missing). It opens without a Dock icon. It doesn't install a login
 item, start a server, or change app permissions.
 
-- **Desktop**: connected to the server. **Lightning bolt**: tool calls in flight or a call
-  completed in the last four seconds. These include reads and queued calls, not just input.
+- **Desktop**: connected to the server. **Lightning bolt**: an open session has tool calls
+  in flight or completed a call in the last four seconds. These include reads and queued calls, not just input.
   The menu distinguishes in-flight calls from recent activity. Counts cover this server's
   HTTP sessions, including idle sessions, not stdio processes or unique users.
 - **Warning**: check the menu for a tunnel, configuration, or diagnostic issue. A server that
   predates activity reporting or a mismatched token shows **Activity unavailable**, not idle.
   **Cross**: server offline or monitor stopped.
 - The companion polls `/healthz` every two seconds. Session and call counts require the server
-  token. It doesn't open an MCP session. Choose **Check Engines and Permissions** to check local
-  engine versions, Accessibility, Screen Recording and extension connectivity. These are dated
-  snapshots; run the check again after a fix. **Open Server Log** opens the LaunchAgent log.
+  token. It doesn't open an MCP session. Click the icon and choose **Check now** to check local
+  engine versions, Accessibility, Screen Recording and extension connectivity. The panel stays
+  open and shows a timestamp when checks complete. Run the check again after a fix.
+  **Open Server Log** appears when the LaunchAgent log exists.
 
 **Quit Bridge Menu** stops only the companion. Quit and reopen it after updates or to switch
 configs. After quitting, cached app bundles in `~/Library/Caches/computer-use-bridge/` can be

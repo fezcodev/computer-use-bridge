@@ -96,25 +96,72 @@ struct BridgeMenu: App {
 
     var body: some Scene {
         MenuBarExtra("Computer Use Bridge", systemImage: monitor.symbol) {
-            Text("Computer Use Bridge" + (monitor.server.version.map { " · \($0)" } ?? ""))
-            Text(monitor.server.state ?? "Unknown")
-            if monitor.server.sessions != nil { Text(monitor.server.activity) }
-            if monitor.server.state == "Activity unavailable" { Text("Check server version and token") }
-            Divider()
-            if let date = monitor.checkedAt {
-                Text("Checked \(date.formatted(date: .abbreviated, time: .shortened))")
-                ForEach(monitor.checks.indices, id: \.self) { i in
-                    let row = monitor.checks[i]
-                    Label(row.label, systemImage: row.ok ? "checkmark.circle" : "exclamationmark.triangle")
+            BridgePanel(monitor: monitor)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+struct BridgePanel: View {
+    @ObservedObject var monitor: Monitor
+    @State private var logError = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Computer Use Bridge").font(.headline)
+                Spacer()
+                if let version = monitor.server.version {
+                    Text(version).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Button(monitor.checking ? "Checking…" : "Check Engines and Permissions") { monitor.check() }
-                .disabled(monitor.checking || !monitor.running)
-            Button("Open Server Log") {
-                if let url = monitor.log { NSWorkspace.shared.open(url) }
-            }.disabled(monitor.log.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true)
+            HStack(spacing: 10) {
+                Image(systemName: monitor.server.symbol).font(.title2)
+                    .foregroundStyle(monitor.server.state == "Running" ? Color.green : Color.orange)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(monitor.server.state ?? "Unknown").fontWeight(.medium)
+                    if monitor.server.sessions != nil { Text(monitor.server.activity).monospacedDigit() }
+                    if monitor.server.state == "Activity unavailable" { Text("Check server version and token.") }
+                }
+            }
             Divider()
-            Button("Quit Bridge Menu") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            HStack {
+                Text("Engines & permissions").fontWeight(.medium)
+                Spacer()
+                if monitor.checking { ProgressView().controlSize(.small) }
+                Button(monitor.checking ? "Checking…" : "Check now") { monitor.check() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(monitor.checking || !monitor.running)
+            }
+            if monitor.checking {
+                Text("Checking installed engines and permissions…").foregroundStyle(.secondary)
+            } else if let date = monitor.checkedAt {
+                ForEach(monitor.checks.indices, id: \.self) { i in
+                    let row = monitor.checks[i]
+                    HStack {
+                        Image(systemName: row.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(row.ok ? Color.green : Color.orange)
+                        Text(row.label)
+                    }
+                }
+                Text("Checked \(date.formatted(date: .abbreviated, time: .standard))")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            } else {
+                Text("Run a check to see local engine and permission status.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            HStack {
+                if let log = monitor.log, FileManager.default.fileExists(atPath: log.path) {
+                    Button("Open Server Log") { logError = !NSWorkspace.shared.open(log) }
+                } else {
+                    Text("No server log yet").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Quit Bridge Menu") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            }
+            if logError { Text("Could not open the server log.").foregroundStyle(.orange) }
         }
+        .padding(16).frame(width: 348)
     }
 }
