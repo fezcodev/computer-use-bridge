@@ -6,7 +6,7 @@ import { NAME, VERSION, run, say } from "../common.mjs";
 import { configPath } from "../config.mjs";
 import { MAC_LOG, stableNode } from "../service.mjs";
 
-const source = fileURLToPath(new URL("Menu.swift", import.meta.url));
+const sources = ["Menu.swift", "AppIdentity.swift"].map((name) => fileURLToPath(new URL(name, import.meta.url)));
 const monitor = fileURLToPath(new URL("monitor.mjs", import.meta.url));
 
 // Build only on explicit request, outside the npm install. Publish the whole bundle at once.
@@ -29,7 +29,7 @@ export async function buildApp(cache) {
 <key>CFBundleShortVersionString</key><string>${VERSION}</string>
 <key>LSUIElement</key><true/>
 </dict></plist>`);
-    const build = await run("/usr/bin/xcrun", ["swiftc", "-parse-as-library", "-target", `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macosx14.0`, source, "-o", bin], 120_000);
+    const build = await run("/usr/bin/xcrun", ["swiftc", "-parse-as-library", "-target", `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macosx14.0`, ...sources, "-o", bin], 120_000);
     if (!build.ok) throw new Error(`cannot build the menu app: ${build.stderr || build.code}`);
     // The linker's signature covers only the executable, not the app's Info.plist.
     const signed = await run("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", stage]);

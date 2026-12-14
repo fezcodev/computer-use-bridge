@@ -20,7 +20,7 @@ On the machine agents control (macOS: apps and browser tabs; Linux: browser tabs
               --host IP|tailscale|localhost  --port N  --tunnel SSH_HOST[:PORT],...
               --yes  --no-service  --no-install
   status    check engines, permissions, extension, service and server [--json]
-  menubar   open the optional read-only macOS status menu [--config FILE]
+  menubar   open macOS live controls and status [--config FILE]
   update    npm i -g ${NAME}@latest, then refresh engines and the service
   uninstall stop and remove the service, config and token (asks; --yes skips)
   serve     run the HTTP server (what the service runs)
@@ -29,16 +29,17 @@ On the machine agents control (macOS: apps and browser tabs; Linux: browser tabs
 On the client (where pi, Claude Code or Codex runs):
   connect SSH_HOST  copy the server's token over SSH and add it to pi's mcp.json
             [--name NAME] [--print] [--pi-config FILE] [--remote-config FILE] [--remote-bin PATH]
-            [--tunnel-name SSH_HOST]
+            [--tunnel-name SSH_HOST | --https-url https://<machine>.<tailnet>.ts.net[:port]/mcp]
+            --https-url uses an existing Tailscale Serve endpoint (also with --print).
 
   version   print the version
 
-setup, status, update, uninstall, serve and stdio take --config FILE (default ${DEFAULT_CONFIG}).`;
+setup, status, menubar, update, uninstall, serve and stdio take --config FILE (default ${DEFAULT_CONFIG}).`;
 
 const COMMANDS = ["setup", "status", "menubar", "update", "uninstall", "serve", "stdio", "connect", "client-info", "version", "help"];
 const FLAGS = {
   setup: { "--apps": "apps", "--allow": "allow", "--tabs": "tabs", "--host": "host", "--port": "port", "--tunnel": "tunnel" },
-  connect: { "--name": "name", "--pi-config": "piConfig", "--remote-config": "remoteConfig", "--tunnel-name": "tunnelName", "--remote-bin": "remoteBin" },
+  connect: { "--name": "name", "--pi-config": "piConfig", "--remote-config": "remoteConfig", "--tunnel-name": "tunnelName", "--https-url": "httpsUrl", "--remote-bin": "remoteBin" },
 };
 const SWITCHES = {
   setup: { "--yes": ["yes", true], "-y": ["yes", true], "--no-service": ["service", false], "--no-install": ["install", false] },
@@ -138,12 +139,7 @@ export function normalizeConfig(raw, { file = "config", approveAll = false, apps
   cfg.approve = approveAll ? "all" : "allowlist";
   cfg.appsOn = apps.engine !== "off";
   cfg.tabsOn = tabs.engine !== "off";
-  cfg.allowApps = cfg.appsOn ? apps.allow.filter((id) => !HARD_DENY.has(id.toLowerCase())) : [];
-  const allowed = new Map(cfg.allowApps.map((id) => [id.toLowerCase(), id]));
-  // HARD_DENY holds even with --approve-all.
-  cfg.isAllowed = (id) => cfg.appsOn && typeof id === "string" && !HARD_DENY.has(id.toLowerCase()) && (cfg.approve === "all" || allowed.has(id.toLowerCase()));
-  cfg.listed = (id) => cfg.appsOn && typeof id === "string" && allowed.has(id.toLowerCase());
-  cfg.canonicalId = (id) => allowed.get(id.toLowerCase()) ?? id;
+  setAllowlist(cfg, apps.allow);
   cfg.idleMinutes ??= 30;
   cfg.maxSessions ??= 4;
   cfg.engineIdleMinutes ??= 10;
@@ -151,6 +147,15 @@ export function normalizeConfig(raw, { file = "config", approveAll = false, apps
   cfg.turnEndSeconds ??= 120;
   if (typeof cfg.turnEndSeconds !== "number" || !(cfg.turnEndSeconds >= 0)) throw new Error("turnEndSeconds must be a number >= 0 (0 disables)");
   return cfg;
+}
+
+export function setAllowlist(cfg, ids) {
+  cfg.allowApps = cfg.appsOn ? ids.filter((id) => !HARD_DENY.has(id.toLowerCase())) : [];
+  const allowed = new Map(cfg.allowApps.map((id) => [id.toLowerCase(), id]));
+  // HARD_DENY holds even with --approve-all.
+  cfg.isAllowed = (id) => cfg.appsOn && typeof id === "string" && !HARD_DENY.has(id.toLowerCase()) && (cfg.approve === "all" || allowed.has(id.toLowerCase()));
+  cfg.listed = (id) => cfg.appsOn && typeof id === "string" && allowed.has(id.toLowerCase());
+  cfg.canonicalId = (id) => allowed.get(id.toLowerCase()) ?? id;
 }
 
 export function loadConfig(opts) {

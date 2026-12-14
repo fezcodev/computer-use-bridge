@@ -54,36 +54,71 @@ const describe = (info) => {
   return `Computer use on ${info.name} through ${NAME} ${info.version} (${parts.join("; ") || "nothing allowed"}).`;
 };
 
+function checkServeUrl(url) {
+  // Check the literal input before URL parsing can normalize whitespace, escapes or dot segments.
+  const match = /^https:\/\/([a-z0-9-]+)\.([a-z0-9-]+)\.ts\.net(?::([1-9]\d{0,4}))?\/mcp$/.exec(url);
+  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  if (!match || !label.test(match[1]) || !label.test(match[2]) || Number(match[3] ?? 443) > 65535 || !URL.canParse(url)) {
+    throw new Error("--https-url must be https://<machine>.<tailnet>.ts.net[:port]/mcp (lowercase DNS labels, port 1-65535)");
+  }
+}
+
+function defaultUrl(info, opts) {
+  if (!info.tunnels?.length) return info.host === "127.0.0.1" ? null : `http://${info.host}:${info.port}/mcp`;
+  const tunnel = info.tunnels.find((t) => t.ssh === opts.tunnelName) ?? (info.tunnels.length === 1 ? info.tunnels[0] : null);
+  if (!tunnel) throw new Error(`${opts.host} has tunnels to ${info.tunnels.map((t) => t.ssh).join(", ")}; pass --tunnel-name with the one for this machine`);
+  return `http://127.0.0.1:${tunnel.remotePort}/mcp`;
+}
+
+const probe = (url, token) => fetch(url, {
+  headers: { Authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(5000),
+});
+
+async function checkServeRoute(url, token) {
+  if (typeof token !== "string" || !token.trim()) throw new Error("Missing bridge token from client-info");
+  // /healthz is public and may not be proxied. GET /mcp checks auth before rejecting the method.
+  const response = await probe(url, token).catch(() => {
+    throw new Error(`Cannot reach ${url} securely; check Tailscale Serve, TLS and redirects.`);
+  });
+  if (response.status !== 405 || !response.headers.get("allow")?.split(/,\s*/).includes("POST")) {
+    throw new Error(`Unexpected response from ${url} (${response.status}); check the Serve target and bridge token.`);
+  }
+  say(`Reached ${url}.`);
+}
+
+async function checkHealth(url, token) {
+  try {
+    const h = await probe(url.replace(/\/mcp$/, "/healthz"), token);
+    say(h.ok ? `Reached ${url} (version ${(await h.json()).version}).` : `Warning: ${url} answered ${h.status}.`);
+  } catch (e) {
+    say(`Warning: cannot reach ${url} from here (${e.cause?.code ?? e.message}). Check Tailscale (and its ACLs) or the tunnel.`);
+  }
+}
+
 export async function connect(opts) {
   const dest = opts.host;
   if (!dest || !/^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,252}$/.test(dest)) throw new Error("connect needs an SSH destination, e.g. connect pikachu or connect me@my-mac");
+  if (opts.httpsUrl !== undefined) {
+    if (opts.tunnelName !== undefined) throw new Error("choose either --https-url or --tunnel-name");
+    checkServeUrl(opts.httpsUrl);
+  }
   say(`Asking ${dest} for its ${NAME} settings over SSH...`);
   const r = await sshOut(dest, remoteCommand(["client-info", "--with-token", ...(opts.remoteConfig ? ["--config", opts.remoteConfig] : [])], opts.remoteBin));
   if (!r.ok) throw new Error(`ssh ${dest} failed: ${lastLine(r.err) || "no output"}`);
   let info;
-  try { info = JSON.parse(r.out.trim().split("\n").pop()); } catch { throw new Error(`unexpected answer from ${dest}: ${lastLine(r.err || r.out)}`); }
+  try { info = JSON.parse(r.out.trim().split("\n").pop()); } catch { throw new Error(`unexpected answer from ${dest}`); }
   const name = opts.name ?? info.name;
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new Error(`--name must be letters, digits, - or _ (got ${name})`);
 
-  // How this client reaches the server: its tunnel port here, its address, or stdio over SSH.
-  const tunnel = info.tunnels?.find((t) => t.ssh === opts.tunnelName) ?? (info.tunnels?.length === 1 ? info.tunnels[0] : null);
-  let url = null;
-  if (info.tunnels?.length) {
-    if (!tunnel) throw new Error(`${dest} has tunnels to ${info.tunnels.map((t) => t.ssh).join(", ")}; pass --tunnel-name with the one for this machine`);
-    url = `http://127.0.0.1:${tunnel.remotePort}/mcp`;
-  } else if (info.host !== "127.0.0.1") url = `http://${info.host}:${info.port}/mcp`;
+  const url = opts.httpsUrl ?? defaultUrl(info, opts);
 
   const tokenFile = join(CONFIG_DIR, `${name}.token`);
   const tokenRef = `~/.config/${NAME}/${name}.token`;
   if (url) {
+    if (opts.httpsUrl) await checkServeRoute(url, info.token);
     writePrivate(tokenFile, info.token + "\n");
     say(`Saved the token to ${tokenFile} (mode 600).`);
-    try {
-      const h = await fetch(url.replace(/\/mcp$/, "/healthz"), { headers: { Authorization: `Bearer ${info.token}` }, signal: AbortSignal.timeout(5000) });
-      say(h.ok ? `Reached ${url} (version ${(await h.json()).version}).` : `Warning: ${url} answered ${h.status}.`);
-    } catch (e) {
-      say(`Warning: cannot reach ${url} from here (${e.cause?.code ?? e.message}). Check Tailscale (and its ACLs) or the tunnel.`);
-    }
+    if (!opts.httpsUrl) await checkHealth(url, info.token);
   } else say(`${dest} listens on 127.0.0.1 only, so this client uses stdio over SSH.`);
 
   const entry = url

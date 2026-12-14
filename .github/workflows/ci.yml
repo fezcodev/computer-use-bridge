@@ -19,7 +19,7 @@ jobs:
       - name: Syntax, tests and CLI (tabs only)
         run: |
           for f in bin/*.mjs src/*.mjs src/engines/*.mjs src/menubar/*.mjs; do node --check "$f"; done
-          node dev/logic-test.mjs
+          npm test
           node bin/computer-use-bridge.mjs --version
           npm pack --dry-run
 
@@ -33,7 +33,7 @@ jobs:
       - name: Syntax and CLI
         run: |
           for f in bin/*.mjs src/*.mjs src/engines/*.mjs src/menubar/*.mjs dev/*.mjs; do node --check "$f"; done
-          node dev/logic-test.mjs
+          npm test
           node bin/computer-use-bridge.mjs --version
           node bin/computer-use-bridge.mjs help >/dev/null
       - name: Build optional menu app without launching it
@@ -41,6 +41,8 @@ jobs:
           node --input-type=module -e 'import { buildApp } from "./src/menubar/launch.mjs"; await buildApp(process.env.RUNNER_TEMP)'
           plutil -lint "$RUNNER_TEMP"/*.app/Contents/Info.plist
           codesign --verify --strict "$RUNNER_TEMP"/*.app
+          xcrun swiftc -parse-as-library src/menubar/AppIdentity.swift dev/app-identity-test.swift -o "$RUNNER_TEMP/check-app-identity"
+          "$RUNNER_TEMP/check-app-identity"
       - name: Formula style
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1

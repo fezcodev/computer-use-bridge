@@ -1,6 +1,6 @@
 {
   "name": "computer-use-bridge",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Serve open-computer-use and open-browser-use's own MCP tools to remote clients (pi, Claude Code, Codex), over Tailscale or SSH with a token and an app allowlist.",
   "keywords": ["mcp", "computer-use", "browser-use", "agent", "open-computer-use", "open-browser-use", "tailscale"],
   "homepage": "https://github.com/fezcodev/computer-use-bridge",
@@ -10,11 +10,11 @@
   "author": "Hank Warren",
   "type": "module",
   "bin": { "computer-use-bridge": "bin/computer-use-bridge.mjs" },
-  "files": ["bin", "src", "README.md", "LICENSE"],
+  "files": ["bin", "src", "README.md", "docs/routes.md", "LICENSE"],
   "engines": { "node": ">=20" },
   "os": ["darwin", "linux"],
   "scripts": {
-    "test": "node dev/logic-test.mjs",
-    "check": "node --check bin/computer-use-bridge.mjs && node dev/logic-test.mjs"
+    "test": "node dev/logic-test.mjs && node --test dev/live-policy-test.mjs dev/live-session-test.mjs && node dev/routes-test.mjs",
+    "check": "node --check bin/computer-use-bridge.mjs && npm test"
   }
 }

@@ -636,11 +636,43 @@ createInterface({ input: process.stdin }).on("line", (l) => {
     const r2 = await rpc({ id: 5, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     const oldPing = await rpc({ id: 6, method: "ping" }, sid1);
     const monitor = spawn(process.execPath, [new URL("../src/menubar/monitor.mjs", import.meta.url).pathname, join(dir, "config.json")]);
-    const lines = readLines({ input: monitor.stdout });
-    const next = async () => JSON.parse((await once(lines, "line", { signal: AbortSignal.timeout(5000) }))[0]);
+    const stream = (proc) => {
+      const lines = readLines({ input: proc.stdout, signal: AbortSignal.timeout(15000) })[Symbol.asyncIterator]();
+      return async () => JSON.parse((await lines.next()).value);
+    };
+    const next = stream(monitor);
+    const stdio = spawn(process.execPath, [new URL("../bin/computer-use-bridge.mjs", import.meta.url).pathname, "stdio", "--config", join(dir, "config.json")]);
+    const receive = stream(stdio);
+    const stdioRpc = async (msg) => {
+      stdio.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+      return (await receive()).result;
+    };
     try {
       const event = await next();
       assert(event.state === "Running" && event.sessions === 1 && event.calls === 0 && event.recent === false, "menu observes the new idle session, not evicted activity");
+      const { policy, blockedApps } = await next();
+      assert(blockedApps.includes("com.apple.terminal") && blockedApps.includes("com.hank-warren.computer-use-bridge.menu"), "menu preflights the bridge hard-deny list before prompting");
+      const change = async (revision, patch) => {
+        monitor.stdin.write(JSON.stringify({ revision, patch }) + "\n");
+        let event;
+        do { event = await next(); } while (event.state);
+        return event;
+      };
+      const sid = r2.headers["mcp-session-id"];
+      const tool = { id: 11, method: "tools/call", params: { name: "slow", arguments: {} } };
+      await stdioRpc({ id: 10, method: "initialize", params: {} });
+      assert(text(await stdioRpc(tool)) === "done", "an independent SSH stdio process starts with the same config");
+      const paused = await change(policy.revision, { pausedUntil: -1 });
+      assert(paused.saved && paused.policy.pausedUntil === -1, "menu persists an indefinite pause");
+      assert(/paused/.test(text((await rpc(tool, sid)).json.result)) && /paused/.test(text(await stdioRpc(tool))), "live pause gates already-connected HTTP and SSH stdio clients");
+      const resumed = await change(paused.policy.revision, { pausedUntil: 0 });
+      assert(resumed.saved && text((await rpc(tool, sid)).json.result) === "done" && text(await stdioRpc(tool)) === "done", "resume preserves both sessions");
+      const stale = await change(paused.policy.revision, { pausedUntil: -1 });
+      assert(/changed elsewhere/.test(stale.policyError), "stale edits explain why a retry is needed");
+      const refreshed = await next();
+      const bad = await change(refreshed.policy.revision, { tokenFile: "unused" });
+      assert(bad.policyError && (await health(bearer)).activity.sessions === 1, "a non-policy key cannot be written through the menu");
+      await next(); // A rejected write refreshes the snapshot.
       monitor.stdin.write("check\n");
       let result = await next();
       while (result.state) result = await next();
@@ -648,7 +680,7 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       const done = once(monitor, "exit", { signal: AbortSignal.timeout(5000) });
       monitor.stdin.end();
       assert((await done)[0] === 0 && (await health(bearer)).activity.sessions === 1, "closing the menu stops only the monitor");
-    } finally { monitor.kill(); }
+    } finally { monitor.kill(); stdio.stdin.end(); }
     assert(r2.status === 200 && r2.headers["mcp-session-id"] && r2.headers["mcp-session-id"] !== sid1 && oldPing.status === 404, "once the call finishes, a new initialize evicts the idle session");
   } finally {
     srv.kill();

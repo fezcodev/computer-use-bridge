@@ -5,7 +5,8 @@
 // Run with no arguments for the commands.
 
 import { VERSION, log, say } from "../src/common.mjs";
-import { USAGE, loadConfig, parseArgs } from "../src/config.mjs";
+import { USAGE, configPath, loadConfig, parseArgs } from "../src/config.mjs";
+import { readPolicy } from "../src/live-policy.mjs";
 import { clientInfo, connect } from "../src/connect.mjs";
 import { runHttp, runStdio } from "../src/server.mjs";
 import { setup, status, uninstall, update } from "../src/setup.mjs";
@@ -25,6 +26,8 @@ try {
   else if (opts.mode === "client-info") process.exit(await clientInfo(opts));
   else {
     const cfg = loadConfig(opts);
+    const file = configPath(opts.config);
+    cfg.readPolicy = () => readPolicy(file);
     if (opts.mode === "serve") runHttp(cfg);
     else runStdio(cfg);
   }
