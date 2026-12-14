@@ -135,13 +135,29 @@ test("migrates old allowApps before edits so removing a browser ID does not chan
   });
 });
 
+test("legacy non-IDs and ignored overrides do not disable valid engines", (t) => {
+  const raw = { ...both, apps: { ...both.apps, allow: ["Visual Studio Code", "/private/fixture", "com.example.App"] },
+    ocuVisualCursor: null, ocuVirtualDisplay: "false" };
+  const file = fixture(t, raw);
+  const p = readPolicy(file, mac);
+  assert.deepEqual(p.allow, ["com.example.App"]);
+  assert.equal(p.cursorOverride, undefined);
+  assert.equal(p.displayOverride, undefined);
+  assert.equal(readPolicyFromConfig({ tabs: both.tabs, ocuVisualCursor: "false" }, linux).tabsOn, true);
+  for (const patch of [{ cursor: null }, { agentDisplay: "true" }, { allow: ["Visual Studio Code"] }]) {
+    assert.throws(() => applyPolicy(file, p.revision, patch, mac));
+  }
+  applyPolicy(file, p.revision, { tabsPaused: true }, mac);
+  assert.deepEqual(JSON.parse(contents(file)), { ...raw, tabsPaused: true });
+});
+
 test("invalid config and filesystem errors do not expose values or paths", (t) => {
   const file = fixture(t);
   const safe = (err) => !/fixture|bridge-policy-|private|config\.json/.test(err.message) && !err.cause && !err.path;
   assert.throws(() => readPolicy(`${file}.missing`, mac), safe);
   for (const text of ["fixture not JSON", JSON.stringify({ tabs: { engine: "/private/fixture" } }),
-    JSON.stringify({ ...both, pausedUntil: "fixture" }), JSON.stringify({ ...both, ocuVisualCursor: "fixture" }),
-    JSON.stringify({ ...both, apps: { ...both.apps, allow: ["/private/fixture"] } })]) {
+    JSON.stringify({ ...both, pausedUntil: "fixture" }),
+    JSON.stringify({ ...both, apps: { ...both.apps, allow: [null] } })]) {
     writeFileSync(file, text);
     assert.throws(() => readPolicy(file, mac), safe);
     assert.throws(() => applyPolicy(file, "fixture", { pausedUntil: 0 }, mac), safe);

@@ -31,6 +31,8 @@ function bundleIds(ids, existing) {
   for (const id of ids) {
     const pattern = existing && !existing.has(id) ? newId : literalId;
     if (typeof id !== "string" || id.length > 200 || !pattern.test(id)) {
+      // Ignore unusable legacy entries on read; never accept them in a menu edit.
+      if (!existing) continue;
       throw new PolicyError("Expected exact bundle IDs.");
     }
     const key = id.toLowerCase();
@@ -49,8 +51,8 @@ function project(raw, text, appsSupported) {
     pausedUntil: deadline(pausedUntil), appsPaused: flag(appsPaused), tabsPaused: flag(tabsPaused),
     allow: bundleIds(cfg.allowApps), cursor: true, agentDisplay: false,
   };
-  if (ocuVisualCursor !== undefined) policy.cursor = policy.cursorOverride = flag(ocuVisualCursor);
-  if (ocuVirtualDisplay !== undefined) policy.agentDisplay = policy.displayOverride = flag(ocuVirtualDisplay);
+  if (typeof ocuVisualCursor === "boolean") policy.cursor = policy.cursorOverride = ocuVisualCursor;
+  if (typeof ocuVirtualDisplay === "boolean") policy.agentDisplay = policy.displayOverride = ocuVirtualDisplay;
   return policy;
 }
 
