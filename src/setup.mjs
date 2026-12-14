@@ -79,7 +79,7 @@ export async function health(host, port, waitMs = 0, tokenFile) {
   try { if (tokenFile) headers = { Authorization: `Bearer ${readFileSync(expand(tokenFile), "utf8").trim()}` }; } catch {}
   for (;;) {
     try {
-      const r = await fetch(`http://${host}:${port}/healthz`, { headers, signal: AbortSignal.timeout(2000) });
+      const r = await fetch(`http://${host}:${port}/healthz`, { headers, redirect: "error", signal: AbortSignal.timeout(2000) });
       if (r.ok) return await r.json();
     } catch {}
     if (Date.now() >= until) return null;

@@ -53,6 +53,29 @@ computer-use-bridge status --json
 
 `setup` and `status` exit `0` when ready or `3` when manual steps remain.
 
+### Optional macOS menu bar
+
+On the Mac running the server, run `computer-use-bridge menubar` (or add `--config FILE`).
+The first run per version builds a native Swift app using Apple's Command Line Tools
+(`xcode-select --install` if missing). It opens without a Dock icon. It doesn't install a login
+item, start a server, or change app permissions.
+
+- **Desktop**: connected to the server. **Lightning bolt**: tool calls in flight or a call
+  completed in the last four seconds. These include reads and queued calls, not just input.
+  The menu distinguishes in-flight calls from recent activity. Counts cover this server's
+  HTTP sessions, including idle sessions, not stdio processes or unique users.
+- **Warning**: check the menu for a tunnel, configuration, or diagnostic issue. A server that
+  predates activity reporting or a mismatched token shows **Activity unavailable**, not idle.
+  **Cross**: server offline or monitor stopped.
+- The companion polls `/healthz` every two seconds. Session and call counts require the server
+  token. It doesn't open an MCP session. Choose **Check Engines and Permissions** to check local
+  engine versions, Accessibility, Screen Recording and extension connectivity. These are dated
+  snapshots; run the check again after a fix. **Open Server Log** opens the LaunchAgent log.
+
+**Quit Bridge Menu** stops only the companion. Quit and reopen it after updates or to switch
+configs. After quitting, cached app bundles in `~/Library/Caches/computer-use-bridge/` can be
+removed without affecting the server.
+
 ### On the client
 
 ```bash
@@ -160,6 +183,7 @@ What the bridge adds:
 |---|---|
 | `setup` | Configure, install pinned engines and service, run checks (`--yes`, `--apps`, `--allow`, `--tabs`, `--host`, `--port`, `--tunnel`, `--no-service`, `--no-install`). |
 | `status [--json]` | Check config, engines, permissions, extension, service, and server; print fixes. |
+| `menubar [--config FILE]` | Open the optional read-only [macOS status menu](#optional-macos-menu-bar). |
 | `update` | Install `computer-use-bridge@latest`, refresh pinned engines, and restart the service. |
 | `uninstall [--yes]` | Stop/remove the service and delete config + token (revoking all clients). |
 | `connect HOST` | Client-side: fetch URL + token over SSH and add to pi (`--name`, `--print`, `--pi-config`, `--remote-config`, `--remote-bin`, `--tunnel-name`). |

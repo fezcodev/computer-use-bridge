@@ -114,7 +114,7 @@ export async function ocuPermissions(cfg) {
     [, ax, sr] = m;
   }
   const ok = ax === "granted" && sr === "granted";
-  return { ok, human: !ok, what: `open-computer-use permissions: Accessibility ${ax}, Screen Recording ${sr}`, fix };
+  return { ok, human: !ok, accessibility: ax === "granted", screenCapture: sr === "granted", what: `open-computer-use permissions: Accessibility ${ax}, Screen Recording ${sr}`, fix };
 }
 export const ocuOnboard = (cfg) => run(findOcu(cfg), ["doctor"], 60_000);
 

@@ -3,6 +3,8 @@
 // fake MCP server), config migration, CLI arguments, service files and permission parsing.
 import { execFileSync, spawn } from "node:child_process";
 import { request as httpRequest } from "node:http";
+import { once } from "node:events";
+import { createInterface as readLines } from "node:readline";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -343,6 +345,8 @@ setInterval(() => {}, 1000);
 {
   const o = parseArgs(["setup", "--apps", "open-computer-use", "--allow=com.hnc.Discord", "--tabs", "chrome", "--yes", "--no-install"]);
   assert(o.apps === "open-computer-use" && o.allow === "com.hnc.Discord" && o.tabs === "chrome" && o.yes && o.install === false && o.service, "setup flags, with = or a separate value");
+  const menu = parseArgs(["menubar", "--config", "/tmp/custom config.json"]);
+  assert(menu.mode === "menubar" && menu.config === "/tmp/custom config.json", "menubar accepts a custom config");
   const c = parseArgs(["connect", "pikachu", "--name", "mac", "--print"]);
   assert(c.host === "pikachu" && c.name === "mac" && c.print, "connect takes a host and options");
   let threw = 0;
@@ -476,7 +480,7 @@ console.log(JSON.stringify(out));
     let r = await ocu(`echo '{"accessibilityTrusted":true,"allGranted":true,"missingPermissions":[],"platform":"macos","screenCaptureGranted":true}'`);
     assert(r.ok && /Accessibility granted, Screen Recording granted/.test(r.what), "doctor --json: granted");
     r = await ocu(`echo '{"accessibilityTrusted":true,"allGranted":false,"screenCaptureGranted":false}'`);
-    assert(!r.ok && r.human && /Screen Recording missing/.test(r.what), "doctor --json: missing Screen Recording needs a person");
+    assert(!r.ok && r.human && r.accessibility && r.screenCapture === false && /Screen Recording missing/.test(r.what), "doctor --json: missing Screen Recording needs a person");
     r = await ocu(`echo "Permissions: accessibility=granted, screenRecording=missing"`);
     assert(!r.ok && /Accessibility granted, Screen Recording missing/.test(r.what), "older doctor text output still parses");
     r = await ocu(`echo "segfault" >&2; exit 3`);
@@ -565,9 +569,17 @@ createInterface({ input: process.stdin }).on("line", (l) => {
     assert(codes.every((c) => c === 413), `oversized POSTs get 413, not a reset (${[...new Set(codes)].join(", ")})`);
     assert(await post(Buffer.from("{")) === 400, "the server still answers after oversized POSTs");
 
+    const bearer = `Bearer ${"t".repeat(40)}`;
+    const health = async (authorization) => {
+      const res = await fetch(`http://127.0.0.1:${port}/healthz`, { headers: authorization ? { authorization } : {} });
+      return res.json();
+    };
+    assert(same((await health(bearer)).activity, { sessions: 0, calls: 0, recent: false }), "health probes do not create sessions");
+
     // Mid-initialize session cannot be evicted; a concurrent initialize gets 503 with its request id.
     const init1 = rpc({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     await waitFile(join(dir, "init-started"));
+    assert(same((await health(bearer)).activity, { sessions: 1, calls: 0, recent: false }), "initialization does not count as a tool call");
     const busyInit = await rpc({ id: 2, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     writeFileSync(join(dir, "init-go"), "1");
     const r1 = await init1;
@@ -577,12 +589,32 @@ createInterface({ input: process.stdin }).on("line", (l) => {
     // Mid-call session cannot be evicted; once idle, a new initialize evicts it.
     const slowCall = rpc({ id: 3, method: "tools/call", params: { name: "slow", arguments: {} } }, sid1);
     await waitFile(join(dir, "call-started"));
+    for (const auth of [undefined, `Bearer ${"x".repeat(40)}`]) {
+      const publicHealth = await health(auth);
+      assert(same(Object.keys(publicHealth).sort(), ["ok", "version"]), "no activity details without a valid token");
+    }
+    assert(same((await health(bearer)).activity, { sessions: 1, calls: 1, recent: false }), "authenticated health counts a blocked tool call");
     const busyCall = await rpc({ id: 4, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     writeFileSync(join(dir, "call-go"), "1");
     const callRes = await slowCall;
     assert(busyCall.status === 503 && busyCall.json?.id === 4 && callRes.status === 200 && text(callRes.json?.result) === "done", "HTTP initialize returns 503 while every session is mid-call, and the call finishes intact");
+    assert(same((await health(bearer)).activity, { sessions: 1, calls: 0, recent: true }), "short calls stay visible without counting as in flight");
     const r2 = await rpc({ id: 5, method: "initialize", params: { protocolVersion: "2025-06-18" } });
     const oldPing = await rpc({ id: 6, method: "ping" }, sid1);
+    const monitor = spawn(process.execPath, [new URL("../src/menubar/monitor.mjs", import.meta.url).pathname, join(dir, "config.json")]);
+    const lines = readLines({ input: monitor.stdout });
+    const next = async () => JSON.parse((await once(lines, "line", { signal: AbortSignal.timeout(5000) }))[0]);
+    try {
+      const event = await next();
+      assert(event.state === "Running" && event.sessions === 1 && event.calls === 0 && event.recent === false, "menu observes the new idle session, not evicted activity");
+      monitor.stdin.write("check\n");
+      let result = await next();
+      while (result.state) result = await next();
+      assert(result.checks.some((c) => c.label === "Brave extension connected" && c.ok), "menu runs browser diagnostics on request");
+      const done = once(monitor, "exit", { signal: AbortSignal.timeout(5000) });
+      monitor.stdin.end();
+      assert((await done)[0] === 0 && (await health(bearer)).activity.sessions === 1, "closing the menu stops only the monitor");
+    } finally { monitor.kill(); }
     assert(r2.status === 200 && r2.headers["mcp-session-id"] && r2.headers["mcp-session-id"] !== sid1 && oldPing.status === 404, "once the call finishes, a new initialize evicts the idle session");
   } finally {
     srv.kill();

@@ -164,8 +164,19 @@ export function runHttp(cfg) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/healthz" && req.method === "GET") {
-      // Tunnel details only with the token: tunneled requests look local, so the address proves nothing.
-      return reply(res, 200, { ok: true, version: VERSION, ...(authorized(req) && tunnels.length ? { tunnels: tunnels.map((t) => t.state()) } : {}) });
+      // Tunneled requests also look local. Never expose usage or tunnel details without the token.
+      const info = { ok: true, version: VERSION };
+      if (authorized(req)) {
+        let calls = 0, recent = false;
+        const cutoff = Date.now() - 4000;
+        for (const s of sessions.values()) {
+          calls += s.busy;
+          if (s.lastToolAt >= cutoff) recent = true;
+        }
+        info.activity = { sessions: sessions.size, calls, recent };
+        if (tunnels.length) info.tunnels = tunnels.map((t) => t.state());
+      }
+      return reply(res, 200, info, { "Cache-Control": "no-store" });
     }
     if (url.pathname !== "/mcp") return reply(res, 404, rpcError(-32000, "not found"));
     if (req.headers.origin) return reply(res, 403, rpcError(-32000, "browser origins are not allowed"));
