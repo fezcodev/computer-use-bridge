@@ -174,6 +174,7 @@ export function runHttp(cfg) {
           if (s.lastToolAt >= cutoff) recent = true;
         }
         info.activity = { sessions: sessions.size, calls, recent };
+        info.livePolicy = typeof cfg.readPolicy === "function";
         if (tunnels.length) info.tunnels = tunnels.map((t) => t.state());
       }
       return reply(res, 200, info, { "Cache-Control": "no-store" });

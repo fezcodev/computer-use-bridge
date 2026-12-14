@@ -81,7 +81,11 @@ export class McpChild {
 
   // tools/call, one at a time.
   call(name, args, timeoutMs = 120_000) {
-    const run = () => this.request("tools/call", { name, arguments: args }, timeoutMs);
+    const run = () => {
+      // An operation can wait in this queue while the user revokes access.
+      this.beforeCall?.(name, args);
+      return this.request("tools/call", { name, arguments: args }, timeoutMs);
+    };
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => {});
     return p;

@@ -138,12 +138,7 @@ export function normalizeConfig(raw, { file = "config", approveAll = false, apps
   cfg.approve = approveAll ? "all" : "allowlist";
   cfg.appsOn = apps.engine !== "off";
   cfg.tabsOn = tabs.engine !== "off";
-  cfg.allowApps = cfg.appsOn ? apps.allow.filter((id) => !HARD_DENY.has(id.toLowerCase())) : [];
-  const allowed = new Map(cfg.allowApps.map((id) => [id.toLowerCase(), id]));
-  // HARD_DENY holds even with --approve-all.
-  cfg.isAllowed = (id) => cfg.appsOn && typeof id === "string" && !HARD_DENY.has(id.toLowerCase()) && (cfg.approve === "all" || allowed.has(id.toLowerCase()));
-  cfg.listed = (id) => cfg.appsOn && typeof id === "string" && allowed.has(id.toLowerCase());
-  cfg.canonicalId = (id) => allowed.get(id.toLowerCase()) ?? id;
+  setAllowlist(cfg, apps.allow);
   cfg.idleMinutes ??= 30;
   cfg.maxSessions ??= 4;
   cfg.engineIdleMinutes ??= 10;
@@ -151,6 +146,15 @@ export function normalizeConfig(raw, { file = "config", approveAll = false, apps
   cfg.turnEndSeconds ??= 120;
   if (typeof cfg.turnEndSeconds !== "number" || !(cfg.turnEndSeconds >= 0)) throw new Error("turnEndSeconds must be a number >= 0 (0 disables)");
   return cfg;
+}
+
+export function setAllowlist(cfg, ids) {
+  cfg.allowApps = cfg.appsOn ? ids.filter((id) => !HARD_DENY.has(id.toLowerCase())) : [];
+  const allowed = new Map(cfg.allowApps.map((id) => [id.toLowerCase(), id]));
+  // HARD_DENY holds even with --approve-all.
+  cfg.isAllowed = (id) => cfg.appsOn && typeof id === "string" && !HARD_DENY.has(id.toLowerCase()) && (cfg.approve === "all" || allowed.has(id.toLowerCase()));
+  cfg.listed = (id) => cfg.appsOn && typeof id === "string" && allowed.has(id.toLowerCase());
+  cfg.canonicalId = (id) => allowed.get(id.toLowerCase()) ?? id;
 }
 
 export function loadConfig(opts) {

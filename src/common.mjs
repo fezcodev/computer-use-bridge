@@ -18,6 +18,7 @@ export const HARD_DENY = new Set([
   "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
   "com.github.wez.wezterm", "net.kovidgoyal.kitty", "org.alacritty",
   "dev.warp.Warp-Stable", "dev.warp.Warp", "co.zeit.hyper",
+  "com.hank-warren.computer-use-bridge.menu",
   "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts",
   "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.Passwords",
   "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
