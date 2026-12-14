@@ -18,7 +18,7 @@ jobs:
           node-version: 24
       - name: Syntax, tests and CLI (tabs only)
         run: |
-          for f in bin/*.mjs src/*.mjs src/engines/*.mjs; do node --check "$f"; done
+          for f in bin/*.mjs src/*.mjs src/engines/*.mjs src/menubar/*.mjs; do node --check "$f"; done
           node dev/logic-test.mjs
           node bin/computer-use-bridge.mjs --version
           npm pack --dry-run
@@ -32,10 +32,15 @@ jobs:
           node-version: 24
       - name: Syntax and CLI
         run: |
-          for f in bin/*.mjs src/*.mjs src/engines/*.mjs dev/*.mjs; do node --check "$f"; done
+          for f in bin/*.mjs src/*.mjs src/engines/*.mjs src/menubar/*.mjs dev/*.mjs; do node --check "$f"; done
           node dev/logic-test.mjs
           node bin/computer-use-bridge.mjs --version
           node bin/computer-use-bridge.mjs help >/dev/null
+      - name: Build optional menu app without launching it
+        run: |
+          node --input-type=module -e 'import { buildApp } from "./src/menubar/launch.mjs"; await buildApp(process.env.RUNNER_TEMP)'
+          plutil -lint "$RUNNER_TEMP"/*.app/Contents/Info.plist
+          codesign --verify --strict "$RUNNER_TEMP"/*.app
       - name: Formula style
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1

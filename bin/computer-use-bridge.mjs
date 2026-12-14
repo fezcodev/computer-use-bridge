@@ -15,7 +15,10 @@ try {
   if (opts.mode === "help") say(USAGE);
   else if (opts.mode === "version") say(VERSION);
   else if (opts.mode === "setup") process.exit(await setup(opts));
-  else if (opts.mode === "status") process.exit(await status(opts));
+  else if (opts.mode === "menubar") {
+    const { launch } = await import("../src/menubar/launch.mjs");
+    await launch(opts);
+  } else if (opts.mode === "status") process.exit(await status(opts));
   else if (opts.mode === "update") process.exit(await update(opts));
   else if (opts.mode === "uninstall") process.exit(await uninstall(opts));
   else if (opts.mode === "connect") process.exit(await connect(opts));

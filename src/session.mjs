@@ -207,6 +207,7 @@ export class Session {
     } finally {
       this.busy--;
       this.lastUsed = Date.now();
+      this.lastToolAt = this.lastUsed;
       const ms = this.cfg.turnEndSeconds * 1000;
       if (this.endAfterCalls && !this.busy) this.turnEnded(this.endAfterCalls);
       else if (this.turnOpen && ms > 0 && !this.busy && !this.closed) this.turnTimer = setTimeout(() => this.turnEnded("idle"), ms).unref();
