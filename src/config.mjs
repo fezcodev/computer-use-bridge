@@ -29,7 +29,8 @@ On the machine agents control (macOS: apps and browser tabs; Linux: browser tabs
 On the client (where pi, Claude Code or Codex runs):
   connect SSH_HOST  copy the server's token over SSH and add it to pi's mcp.json
             [--name NAME] [--print] [--pi-config FILE] [--remote-config FILE] [--remote-bin PATH]
-            [--tunnel-name SSH_HOST]
+            [--tunnel-name SSH_HOST | --https-url https://<machine>.<tailnet>.ts.net[:port]/mcp]
+            --https-url uses an existing Tailscale Serve endpoint (also with --print).
 
   version   print the version
 
@@ -38,7 +39,7 @@ setup, status, update, uninstall, serve and stdio take --config FILE (default ${
 const COMMANDS = ["setup", "status", "menubar", "update", "uninstall", "serve", "stdio", "connect", "client-info", "version", "help"];
 const FLAGS = {
   setup: { "--apps": "apps", "--allow": "allow", "--tabs": "tabs", "--host": "host", "--port": "port", "--tunnel": "tunnel" },
-  connect: { "--name": "name", "--pi-config": "piConfig", "--remote-config": "remoteConfig", "--tunnel-name": "tunnelName", "--remote-bin": "remoteBin" },
+  connect: { "--name": "name", "--pi-config": "piConfig", "--remote-config": "remoteConfig", "--tunnel-name": "tunnelName", "--https-url": "httpsUrl", "--remote-bin": "remoteBin" },
 };
 const SWITCHES = {
   setup: { "--yes": ["yes", true], "-y": ["yes", true], "--no-service": ["service", false], "--no-install": ["install", false] },
