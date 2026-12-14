@@ -16,6 +16,7 @@ import { handle, oldestIdle, readBody } from "../src/server.mjs";
 import { launchdReload, plist, stableNode, unit, versionedNode } from "../src/service.mjs";
 import { uninstall, uninstallFiles } from "../src/setup.mjs";
 import { Session, parseAppLine } from "../src/session.mjs";
+import { browser } from "./capabilities/browser.mjs";
 
 const assert = (c, m) => { if (!c) { console.log("FAIL", m); process.exitCode = 1; } else console.log("ok  ", m); };
 const text = (r) => r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
@@ -66,6 +67,39 @@ function fakeEngines() {
   assert(/finalize_tabs/.test(ins) && /Emulation\.setFocusEmulationEnabled/.test(ins), "instructions include fallback open-browser-use guidance when the engine sends none");
   assert(f.starts.apps === 1 && f.starts.tabs === 1, "each engine starts once per session");
   assert(/unknown tool open_url/.test(text(await s.callTool("open_url", { url: "x" }))), "hidden tools cannot be called");
+}
+
+// A successful MCP envelope is not proof that the browser accepted the command.
+{
+  const calls = [], failed = [];
+  const call = async (name, args) => {
+    calls.push(name);
+    const response = args.method === "Emulation.setFocusEmulationEnabled" ? { error: { message: "Not allowed" } } : {};
+    return { isError: false, text: JSON.stringify(response) };
+  };
+  await browser({ call, check: (label, ok) => { if (!ok) failed.push(label); } });
+  assert(same(failed, ["Emulation.setFocusEmulationEnabled"]) && same(calls, ["name_session", "open_tab", "cdp", "finalize_tabs"]), "browser fixture stops on embedded CDP errors and still finalizes");
+}
+
+// Window selection is native engine state. It must not change app authorization.
+{
+  const f = fakeEngines();
+  const names = ["list_windows", "get_app_state", "query"];
+  const tools = names.map((name) => ({ name, inputSchema: { type: "object", properties: {
+    app: { type: "string" }, ...(name === "list_windows" ? {} : { window_id: { type: "integer" } }),
+  }, required: ["app"] } }));
+  const cfg = macConfig({ apps: { engine: "open-computer-use", allow: ["dev.fezco.CUBReceiver"] }, tabs: { engine: "off" } });
+  const s = new Session(cfg, "windows", { start: async (kind) => ({ ...await f.start(kind), tools }) });
+  assert(same(await s.listTools(), tools), "native window schemas pass through unchanged");
+  for (const name of names) {
+    const args = name === "list_windows" ? {} : { window_id: 417 };
+    await s.callTool(name, { app: "dev.fezco.CUBReceiver", ...args });
+    assert(same(f.calls.at(-1)?.args, { app: "dev.fezco.CUBReceiver", ...args }), `${name} preserves targeting`);
+    const before = f.calls.length;
+    const denied = await s.callTool(name, { app: "com.apple.Terminal", ...args });
+    assert(denied.isError && !f.calls.slice(before).some((c) => c.name === name), `${name} checks the app even with explicit targeting`);
+  }
+  await s.close();
 }
 
 // 2. The allowlist: every open-computer-use call names an allowed app, by bundle ID or name.

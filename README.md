@@ -210,6 +210,7 @@ node dev/mcp-call.mjs --list '[]' -- node bin/computer-use-bridge.mjs stdio --co
 ```
 
 See [AGENTS.md](AGENTS.md) for architecture, boundaries, live testing, and release steps.
+The [capability checks](dev/capabilities/README.md) exercise disposable browser and macOS fixtures and compare reports across engine versions.
 
 ## License
 

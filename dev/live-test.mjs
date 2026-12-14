@@ -8,8 +8,11 @@
 // e.g. -- ssh -T HOST node .../bin/computer-use-bridge.mjs stdio --config /tmp/cubtest/config.json
 // The config must allow com.apple.calculator for --apps and serve tabs for --tabs (both by
 // default). Calculator is left open; agent tabs are finalized (closed).
+// --windows / --browser-fixture opt into isolated capability tests instead (see capabilities/README.md).
 // Exits 1 if a check fails.
 
+import { windows } from "./capabilities/windows.mjs";
+import { browser } from "./capabilities/browser.mjs";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,14 +25,23 @@ const opts = sep < 0 ? argv : argv.slice(0, sep);
 const flag = (name) => opts.includes(name);
 const value = (name) => (opts.includes(name) ? opts[opts.indexOf(name) + 1] : undefined);
 const url = value("--url");
+const modes = ["--apps", "--tabs", "--windows", "--browser-fixture", "--upload-fixture"];
+for (let i = 0; i < opts.length; i++) {
+  if (modes.includes(opts[i])) continue;
+  if (!["--out", "--url", "--token-file", "--machine", "--os", "--ocu", "--obu", "--browser"].includes(opts[i])) throw new Error(`unknown option: ${opts[i]}`);
+  if (!opts[++i] || opts[i].startsWith("--")) throw new Error(`missing value for ${opts[i-1]}`);
+}
+if (flag("--upload-fixture") && !flag("--browser-fixture")) throw new Error("--upload-fixture requires --browser-fixture on the browser host");
+if (flag("--windows") && (flag("--apps") || flag("--tabs") || flag("--browser-fixture"))) throw new Error("run --windows separately on the Mac");
 if (sep < 0 && !url) throw new Error("usage: live-test.mjs [--apps] [--tabs] [--out DIR] (-- COMMAND [ARGS...] | --url URL --token-file FILE)");
-const runApps = flag("--apps") || !flag("--tabs");
-const runTabs = flag("--tabs") || !flag("--apps");
+const fixtures = flag("--windows") || flag("--browser-fixture");
+const runApps = flag("--apps") || (!fixtures && !flag("--tabs"));
+const runTabs = flag("--tabs") || (!fixtures && !flag("--apps"));
 const out = value("--out") ?? mkdtempSync(join(tmpdir(), "live-test-"));
 mkdirSync(out, { recursive: true });
 
 // Transport: one MCP session over stdio or HTTP.
-let rpc;
+let rpc, closeSession;
 if (url) {
   const token = readFileSync(value("--token-file"), "utf8").trim();
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
@@ -41,7 +53,11 @@ if (url) {
     if (notify) return null;
     return JSON.parse(t.startsWith("{") ? t : t.split("\n").filter((l) => l.startsWith("data:")).pop().slice(5));
   };
-  process.on("exit", () => {});
+  closeSession = async () => {
+    if (!headers["mcp-session-id"]) return;
+    const r = await fetch(url, { method: "DELETE", headers, signal: AbortSignal.timeout(5000) });
+    if (!r.ok) throw new Error(`session cleanup failed: HTTP ${r.status}`);
+  };
 } else {
   const [cmd, ...args] = argv.slice(sep + 1);
   const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "inherit"] });
@@ -78,8 +94,11 @@ async function call(name, args = {}) {
   return { text, images, isError: Boolean(r.isError), ms: Date.now() - t0 };
 }
 
+const checks = [];
 let failures = 0;
 function check(label, ok, r, detail = "") {
+  const failure = !r?.isError ? "expectation failed" : /not allowed/i.test(r.text) ? "not allowed" : "tool error";
+  checks.push({ label, ok: Boolean(ok), ms: r?.ms, failure: ok ? undefined : failure });
   if (!ok) failures++;
   const why = !ok && r?.isError ? r.text.split("\n")[0].slice(0, 240) : detail;
   console.log(`${ok ? "ok  " : "FAIL"} ${label}${r ? ` (${r.ms} ms)` : ""}${why ? ` — ${why}` : ""}`);
@@ -89,11 +108,21 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "live-test", version: "0" } });
 await rpc("notifications/initialized", {}, true);
-const tools = (await rpc("tools/list", {})).result.tools.map((t) => t.name);
+const schemas = (await rpc("tools/list", {})).result.tools;
+const tools = schemas.map((t) => t.name);
 console.log(`${init.result.serverInfo.name} ${init.result.serverInfo.version}: ${tools.length} tools; images in ${out}`);
 const OCU = ["list_apps", "get_app_state", "click", "type_text", "press_key", "scroll", "set_value", "drag", "perform_secondary_action", "query", "select_text"];
 const OBU = ["ping", "info", "tabs", "user_tabs", "open_tab", "claim_tab", "navigate", "wait_load", "page_info", "cdp", "finalize_tabs", "name_session", "turn_ended", "call", "run_action_plan"];
 const first = (r) => r.text.split("\n")[0].slice(0, 160);
+
+for (const [mode, run] of [["--windows", windows], ["--browser-fixture", browser]]) {
+  if (!flag(mode)) continue;
+  try {
+    await run({ call, check, rpc, tools: schemas, upload: flag("--upload-fixture") });
+  } catch (err) {
+    check(`${mode} completed`, false, null, err.message);
+  }
+}
 
 if (runApps) {
   // open-computer-use element lines look like "17 button 2 ID: Two".
@@ -166,5 +195,9 @@ if (runTabs) {
   check("turn_ended", !r.isError, r, first(r));
 }
 
+await closeSession?.();
+const report = { at: new Date().toISOString(), machine: value("--machine"), os: value("--os"),
+  bridge: init.result.serverInfo.version, ocu: value("--ocu"), obu: value("--obu"), browser: value("--browser"), checks };
+writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2) + "\n");
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);
