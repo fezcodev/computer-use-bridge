@@ -41,6 +41,8 @@ jobs:
           node --input-type=module -e 'import { buildApp } from "./src/menubar/launch.mjs"; await buildApp(process.env.RUNNER_TEMP)'
           plutil -lint "$RUNNER_TEMP"/*.app/Contents/Info.plist
           codesign --verify --strict "$RUNNER_TEMP"/*.app
+          xcrun swiftc -parse-as-library src/menubar/AppIdentity.swift dev/app-identity-test.swift -o "$RUNNER_TEMP/check-app-identity"
+          "$RUNNER_TEMP/check-app-identity"
       - name: Formula style
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1

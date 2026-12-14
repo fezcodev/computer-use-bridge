@@ -61,11 +61,13 @@ The first run per version builds a native Swift app using Apple's Command Line T
 item or start a server. Upgrade the server and reconnect older SSH stdio clients before relying
 on live controls. Use the same configuration file for the menu and every bridge process.
 
-- **Access**: pause for 15 minutes, an hour, or until resumed. Pause either configured engine
+- **Pause** is available on every tab for 15 minutes, an hour, or until resumed. Extend a timed
+  pause indefinitely without resuming first. **Access** lets you pause either configured engine
   independently. This blocks new and queued tool calls, not actions already dispatched or tool
   discovery. It does not stop SSH access to the Mac itself.
-- **Allowed Apps**: use the application picker to add a bundle ID or remove one. The hard-deny
-  list still applies. App access and browser tab access are separate. An explicit stdio
+- **Allowed Apps**: pick an application to allow or remove one from the list. The Mac resolves
+  names and icons locally. Access applies to every copy with the same bundle ID, shown below
+  the name. Missing apps remain removable by ID. The hard-deny list still applies. App access and browser tab access are separate. An explicit stdio
   `--approve-all` session ignores the allowlist but still respects pauses and hard denies.
 - **Show agent cursor** and **Allow Agent Display** change the desktop engine on the next
   request when the session is idle. Browser engines and connections stay open. Observe the app

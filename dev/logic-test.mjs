@@ -650,7 +650,8 @@ createInterface({ input: process.stdin }).on("line", (l) => {
     try {
       const event = await next();
       assert(event.state === "Running" && event.sessions === 1 && event.calls === 0 && event.recent === false, "menu observes the new idle session, not evicted activity");
-      const { policy } = await next();
+      const { policy, blockedApps } = await next();
+      assert(blockedApps.includes("com.apple.terminal") && blockedApps.includes("com.hank-warren.computer-use-bridge.menu"), "menu preflights the bridge hard-deny list before prompting");
       const change = async (revision, patch) => {
         monitor.stdin.write(JSON.stringify({ revision, patch }) + "\n");
         let event;
@@ -666,7 +667,10 @@ createInterface({ input: process.stdin }).on("line", (l) => {
       assert(/paused/.test(text((await rpc(tool, sid)).json.result)) && /paused/.test(text(await stdioRpc(tool))), "live pause gates already-connected HTTP and SSH stdio clients");
       const resumed = await change(paused.policy.revision, { pausedUntil: 0 });
       assert(resumed.saved && text((await rpc(tool, sid)).json.result) === "done" && text(await stdioRpc(tool)) === "done", "resume preserves both sessions");
-      const bad = await change(policy.revision, { tokenFile: "unused" });
+      const stale = await change(paused.policy.revision, { pausedUntil: -1 });
+      assert(/changed elsewhere/.test(stale.policyError), "stale edits explain why a retry is needed");
+      const refreshed = await next();
+      const bad = await change(refreshed.policy.revision, { tokenFile: "unused" });
       assert(bad.policyError && (await health(bearer)).activity.sessions === 1, "a non-policy key cannot be written through the menu");
       await next(); // A rejected write refreshes the snapshot.
       monitor.stdin.write("check\n");

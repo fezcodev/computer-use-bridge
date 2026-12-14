@@ -4,7 +4,7 @@ import { HARD_DENY } from "./common.mjs";
 import { configPath, migrateConfig, normalizeConfig } from "./config.mjs";
 
 // Never forward filesystem paths, JSON excerpts or normalizeConfig's input values to the menu.
-class PolicyError extends Error {}
+export class PolicyError extends Error {}
 function safe(operation) {
   try { return operation(); } catch (err) {
     if (err instanceof PolicyError) throw err;
@@ -98,7 +98,7 @@ export function applyPolicy(file, revision, patch, { appsSupported } = {}) {
     const before = readFileSync(target, "utf8");
     const raw = JSON.parse(before);
     const current = project(raw, before, appsSupported);
-    const stale = new PolicyError("Bridge configuration changed. Refresh and try again.");
+    const stale = new PolicyError("Settings changed elsewhere. Review the latest values and try again.");
     if (current.revision !== revision) throw stale;
 
     // Persist only the migrated source, never normalized defaults or session-only fields.

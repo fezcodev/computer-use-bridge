@@ -3,7 +3,8 @@ import { networkInterfaces } from "node:os";
 import { createInterface } from "node:readline";
 import { loadConfig } from "../config.mjs";
 import { extensionCheck, installedVersion, ocuPermissions } from "../engines/install.mjs";
-import { applyPolicy, readPolicy } from "../live-policy.mjs";
+import { HARD_DENY } from "../common.mjs";
+import { applyPolicy, PolicyError, readPolicy } from "../live-policy.mjs";
 import { servicePath } from "../service.mjs";
 import { health } from "../setup.mjs";
 
@@ -15,7 +16,7 @@ let seen, blocked;
 function publish(policy, saved = false) {
   if (!saved && seen === policy.revision) return;
   seen = policy.revision;
-  send({ policy, saved });
+  send({ policy, saved, blockedApps: [...HARD_DENY] });
 }
 
 function syncSettings(reason) {
@@ -64,8 +65,8 @@ async function diagnostics() {
       const permissions = await ocuPermissions(cfg);
       if (permissions.accessibility === undefined) rows.push({ label: "Permission check failed", ok: false });
       else {
-        rows.push({ label: "Accessibility", ok: permissions.accessibility });
-        rows.push({ label: "Screen Recording", ok: permissions.screenCapture });
+        rows.push({ label: `Accessibility · ${permissions.accessibility ? "granted" : "missing"}`, ok: permissions.accessibility });
+        rows.push({ label: `Screen Recording · ${permissions.screenCapture ? "granted" : "missing"}`, ok: permissions.screenCapture });
       }
     }
   } else rows.push({ label: "App control off", ok: true });
@@ -91,8 +92,8 @@ input.on("line", async (line) => {
       const { revision, patch } = JSON.parse(line);
       if (!patch || Object.keys(patch).length !== 1) throw new Error();
       publish(applyPolicy(config, revision, patch), true);
-    } catch {
-      send({ policyError: "Change not saved. Check settings and try again." });
+    } catch (err) {
+      send({ policyError: err instanceof PolicyError ? err.message : "Change not saved. Check settings and try again." });
       seen = undefined;
       syncSettings();
     }

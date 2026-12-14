@@ -18,7 +18,7 @@ struct Policy: Decodable {
 enum Change {
     case pause(minutes: Int?), resume
     case appsPaused(Bool), tabsPaused(Bool), cursor(Bool), agentDisplay(Bool)
-    case add(String), remove(String)
+    case add(AppIdentity), remove(String)
 
     func patch(for policy: Policy) -> [String: Any] {
         switch self {
@@ -30,8 +30,19 @@ enum Change {
         case .tabsPaused(let value): return ["tabsPaused": value]
         case .cursor(let value): return ["cursor": value]
         case .agentDisplay(let value): return ["agentDisplay": value]
-        case .add(let id): return ["allow": policy.allow + [id]]
+        case .add(let app): return ["allow": policy.allow + [app.id]]
         case .remove(let id): return ["allow": policy.allow.filter { $0 != id }]
+        }
+    }
+
+    var feedback: String {
+        switch self {
+        case .pause: return "Access paused"
+        case .resume: return "Access resumed"
+        case .appsPaused, .tabsPaused: return "Access settings saved"
+        case .cursor, .agentDisplay: return "Saved · takes effect after the session is idle"
+        case .add(let app): return "Added \(app.name ?? app.id)"
+        case .remove: return "App removed"
         }
     }
 
@@ -40,7 +51,7 @@ enum Change {
         case .resume: return ("Resume Access", "resume remote control for all enabled engines")
         case .appsPaused(false): return ("Enable App Control", "let remote agents control the allowed apps")
         case .tabsPaused(false): return ("Enable Browser Control", "let remote agents control browser tabs")
-        case .add(let id): return ("Allow App", "let remote agents control apps with bundle ID \(id)")
+        case .add(let app): return ("Allow App", "allow remote control of every copy of \(app.name ?? "this app") with bundle ID \(app.id)")
         case .agentDisplay(true): return ("Allow Agent Display", "let remote agents create an experimental virtual monitor and park windows there")
         case .pause, .appsPaused(true), .tabsPaused(true), .remove, .cursor, .agentDisplay(false): return nil
         }
@@ -61,6 +72,7 @@ struct Snapshot: Decodable {
     var checks: [Check]?
     var policy: Policy?
     var policyError: String?
+    var blockedApps: [String]?
     var saved: Bool?
 
     var activity: String {
@@ -87,6 +99,11 @@ final class Monitor: ObservableObject {
     @Published var checkedAt: Date?
     @Published var checking = false
     @Published private(set) var policy: Policy?
+    @Published private(set) var apps: [AppIdentity] = []
+    @Published var notice: String?
+    private var blockedApps: Set<String> = []
+    private var pendingNotice: String?
+    private var clearNotice: Task<Void, Never>?
     enum Operation: String {
         case picking = "Choosing an app…"
         case approving = "Waiting for approval…"
@@ -124,8 +141,18 @@ final class Monitor: ObservableObject {
                     let event = try JSONDecoder().decode(Snapshot.self, from: Data(line.utf8))
                     if let update = event.policy {
                         if policy == nil || event.saved == true { policyError = nil }
+                        if policy?.allow != update.allow { apps = update.allow.map { AppIdentity(id: $0) } }
+                        blockedApps = Set(event.blockedApps ?? [])
                         policy = update
-                        if event.saved == true { busy = nil }
+                        if event.saved == true {
+                            busy = nil
+                            notice = pendingNotice
+                            clearNotice?.cancel()
+                            clearNotice = Task { [weak self] in
+                                try? await Task.sleep(for: .seconds(5))
+                                if !Task.isCancelled { self?.notice = nil }
+                            }
+                        }
                     } else if let error = event.policyError {
                         if busy == .saving { busy = nil }
                         else { policy = nil }
@@ -156,6 +183,7 @@ final class Monitor: ObservableObject {
     func chooseApp(for current: Policy) {
         guard busy == nil, current.appsOn else { return }
         policyError = nil
+        notice = nil
         busy = .picking
         let panel = NSOpenPanel()
         panel.title = "Choose an app to allow"
@@ -168,22 +196,33 @@ final class Monitor: ObservableObject {
         let result = panel.runModal()
         busy = nil
         guard result == .OK, let url = panel.url else { return }
-        guard let id = Bundle(url: url)?.bundleIdentifier,
-              !id.isEmpty, id.range(of: "[^A-Za-z0-9.-]", options: .regularExpression) == nil else {
+        guard let id = Bundle(url: url)?.bundleIdentifier, id.count <= 200,
+              id.range(of: #"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$"#, options: .regularExpression) != nil else {
             policyError = "Choose an application with a valid bundle ID."
             return
         }
-        guard !current.allow.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) else {
-            policyError = "\(id) is already allowed."
+        let app = AppIdentity(id: id, pickedURL: url)
+        if blockedApps.contains(id.lowercased()) {
+            policyError = "\(app.name ?? id) is always blocked by the bridge."
             return
         }
-        change(.add(id), for: current)
+        guard !current.allow.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) else {
+            policyError = "\(app.name ?? id) is already allowed."
+            return
+        }
+        change(.add(app), for: current)
     }
 
-    private func confirm(action: String, reason: String) -> Bool {
+    private func confirm(_ change: Change, action: String, reason: String) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "\(action)?"
-        alert.informativeText = "This will \(reason). Applies to both Tailscale and SSH."
+        if case .add(let app) = change {
+            alert.icon = app.icon
+            alert.messageText = "Allow remote control of \(app.name ?? "this app")?"
+            alert.informativeText = "Access applies to every installed copy with this bundle ID:\n\n\(app.id)"
+        } else {
+            alert.messageText = "\(action)?"
+            alert.informativeText = "This will \(reason). Applies to both Tailscale and SSH."
+        }
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: action + "…")
         NSApp.activate()
@@ -193,18 +232,19 @@ final class Monitor: ObservableObject {
     func change(_ change: Change, for current: Policy) {
         guard busy == nil, running else { return }
         policyError = nil
+        notice = nil
         guard policy?.revision == current.revision else {
             policyError = "Access settings changed. Review them and try again."
             return
         }
         // A new timed pause must never shorten an existing pause without approval.
-        if case .pause = change, current.paused { return }
+        if case .pause(let minutes) = change, current.paused, minutes != nil { return }
         let approval = change.approval
         busy = approval == nil ? .saving : .approving
         Task {
             do {
                 if let approval {
-                    guard confirm(action: approval.action, reason: approval.reason) else {
+                    guard confirm(change, action: approval.action, reason: approval.reason) else {
                         busy = nil
                         return
                     }
@@ -224,7 +264,10 @@ final class Monitor: ObservableObject {
                 var data = try JSONSerialization.data(withJSONObject: command)
                 data.append(0x0a)
                 try input.fileHandleForWriting.write(contentsOf: data)
+                pendingNotice = change.feedback
                 busy = .saving
+            } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
+                busy = nil
             } catch {
                 busy = nil
                 policyError = "Change not sent. \(error.localizedDescription)"
@@ -263,34 +306,34 @@ struct BridgePanel: View {
     @State private var section = Section.access
     @State private var logError = false
 
+    private var issues: Int { monitor.checks.filter { !$0.ok }.count }
+    private var editingDisabled: Bool { monitor.busy != nil || !monitor.running }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
             Picker("Section", selection: $section) {
-                ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .labelsHidden().pickerStyle(.segmented)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if section == .diagnostics {
-                        diagnostics
-                    } else if let policy = monitor.policy {
-                        Group {
-                            if section == .access { access(policy) }
-                            else { allowedApps(policy) }
-                        }
-                        .disabled(monitor.busy != nil || !monitor.running)
-                    } else if monitor.server.state == "Connecting…" {
-                        ProgressView("Loading access settings…").controlSize(.small)
-                    } else {
-                        Label("Access settings unavailable", systemImage: "exclamationmark.triangle")
-                        Text("Check the bridge configuration and run setup if needed.").foregroundStyle(.secondary)
-                    }
+                ForEach(Section.allCases, id: \.self) { tab in
+                    Text(tab == .diagnostics && issues > 0 ? "Diagnostics (\(issues))" : tab.rawValue).tag(tab)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(4)
             }
-            .id(section).frame(height: 338)
+            .labelsHidden().pickerStyle(.segmented).frame(maxWidth: .infinity)
+            if section == .diagnostics {
+                diagnostics
+            } else if let policy = monitor.policy {
+                Group {
+                    if section == .access { access(policy) }
+                    else { allowedApps(policy) }
+                }
+                .disabled(editingDisabled)
+            } else if monitor.server.state == "Connecting…" {
+                ProgressView("Loading access settings…").controlSize(.small)
+            } else {
+                Label("Access settings unavailable", systemImage: "exclamationmark.triangle")
+                if monitor.server.state == "Monitor stopped" {
+                    Text("Quit this menu and run computer-use-bridge menubar again.")
+                }
+            }
             if let busy = monitor.busy {
                 HStack {
                     ProgressView().controlSize(.small)
@@ -304,6 +347,8 @@ struct BridgePanel: View {
                     Button { monitor.policyError = nil } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).accessibilityLabel("Dismiss error")
                 }
+            } else if let notice = monitor.notice {
+                Label(notice, systemImage: "checkmark.circle").font(.callout).lineLimit(2)
             }
             Divider()
             HStack {
@@ -314,6 +359,7 @@ struct BridgePanel: View {
                 }
                 Spacer()
                 Button("Quit Bridge Menu") { NSApp.terminate(nil) }.keyboardShortcut("q")
+                    .help("Close this menu only. The server keeps running.")
             }
             if logError { Text("Could not open the server log.").foregroundStyle(.orange) }
         }
@@ -330,75 +376,93 @@ struct BridgePanel: View {
                 }
             }
             HStack(spacing: 10) {
-                Image(systemName: monitor.server.symbol).font(.title2)
-                    .foregroundStyle(monitor.server.state == "Running" ? Color.green : Color.orange)
+                let paused = monitor.policy?.paused == true
+                Image(systemName: monitor.symbol).font(.title2)
+                    .foregroundStyle(monitor.server.state == "Running" && !paused && issues == 0 ? Color.green : Color.orange)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(monitor.server.state == "Running" ? "Server running" : monitor.server.state ?? "Unknown")
-                        .fontWeight(.medium)
-                    if monitor.server.sessions != nil { Text("HTTP · \(monitor.server.activity)").monospacedDigit() }
+                    Text(statusTitle).fontWeight(.medium)
+                    if monitor.server.sessions != nil { Text("HTTP · \(monitor.server.activity)").monospacedDigit().font(.callout) }
                     if monitor.server.state == "Activity unavailable" { Text("Check server version and token.") }
                 }
-                if section != .access && monitor.policy?.paused == true {
-                    Spacer()
-                    Label("Paused", systemImage: "pause.circle.fill").foregroundStyle(.orange)
+                Spacer(minLength: 0)
+                if let policy = monitor.policy {
+                    Group {
+                        if policy.paused {
+                            Button("Resume…") { monitor.change(.resume, for: policy) }
+                        } else {
+                            Menu("Pause") {
+                                Button("For 15 minutes") { monitor.change(.pause(minutes: 15), for: policy) }
+                                Button("For 1 hour") { monitor.change(.pause(minutes: 60), for: policy) }
+                                Button("Until I resume") { monitor.change(.pause(minutes: nil), for: policy) }
+                            }.fixedSize().help("Block new bridge calls on all connections. Calls in progress can finish.")
+                        }
+                    }.disabled(editingDisabled)
                 }
             }
+            if let policy = monitor.policy, policy.paused {
+                HStack {
+                    if policy.pausedUntil > 0 {
+                        Text("Paused until \(policy.deadline.formatted(date: .omitted, time: .shortened))").monospacedDigit()
+                        Spacer()
+                        Button("Keep Paused Until I Resume") { monitor.change(.pause(minutes: nil), for: policy) }
+                            .disabled(editingDisabled).controlSize(.small)
+                    } else { Text("Access paused until you resume") }
+                }.foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var statusTitle: String {
+        switch monitor.server.state {
+        case "Running": return "Server running"
+        case "Server offline": return "HTTP server offline"
+        case "Address unavailable": return "HTTP address unavailable"
+        default: return monitor.server.state ?? "Unknown"
         }
     }
 
     @ViewBuilder
     private func access(_ policy: Policy) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if policy.paused {
-                HStack {
-                    Label("Access paused", systemImage: "pause.circle.fill").foregroundStyle(.orange)
-                    Spacer()
-                    Button("Resume…") { monitor.change(.resume, for: policy) }
-                }
-                if policy.pausedUntil > 0 {
-                    Text("Resumes \(policy.deadline.formatted(date: .abbreviated, time: .shortened))")
-                        .monospacedDigit()
-                } else { Text("Paused until you resume") }
-            } else {
-                Label("Pause all access", systemImage: "pause.circle").fontWeight(.medium)
-                HStack {
-                    Button("15 minutes") { monitor.change(.pause(minutes: 15), for: policy) }
-                    Button("1 hour") { monitor.change(.pause(minutes: 60), for: policy) }
-                    Button("Until resumed") { monitor.change(.pause(minutes: nil), for: policy) }
-                }.disabled(!policy.appsOn && !policy.tabsOn)
-            }
-            Text("Applies to Tailscale and SSH. Pausing blocks new calls but doesn’t cancel calls in progress.")
-                .font(.callout).foregroundStyle(.secondary)
-        }
-        Divider()
         VStack(alignment: .leading, spacing: 8) {
-            if policy.paused { Text("When access resumes").font(.subheadline).foregroundStyle(.secondary) }
+            Text(policy.paused ? "When access resumes" : "Agent access").fontWeight(.medium)
             setting("App control", on: !policy.appsPaused, configured: policy.appsOn) {
                 monitor.change(.appsPaused(!$0), for: policy)
             }
             setting("Browser control", on: !policy.tabsPaused, configured: policy.tabsOn) {
                 monitor.change(.tabsPaused(!$0), for: policy)
             }
+            Text("Pause blocks new bridge calls using this config, including over SSH. Calls in progress can finish.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        Divider()
-        VStack(alignment: .leading, spacing: 7) {
-            setting("Show agent cursor", on: policy.cursor, configured: policy.appsOn) {
-                monitor.change(.cursor($0), for: policy)
-            }
-            setting("Allow Agent Display", on: policy.agentDisplay, configured: policy.appsOn) {
-                monitor.change(.agentDisplay($0), for: policy)
-            }
-            if policy.appsOn && (policy.cursorOverride == nil || policy.displayOverride == nil) {
-                Text("Until set, switches show standard defaults. Local engine settings may differ.")
-                    .font(.callout).foregroundStyle(.secondary)
-                if policy.displayOverride == nil {
-                    Button("Keep Agent Display off") { monitor.change(.agentDisplay(false), for: policy) }
+        if policy.appsOn {
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Desktop").fontWeight(.medium)
+                desktopSetting("Show agent cursor", value: policy.cursorOverride) {
+                    monitor.change(.cursor($0), for: policy)
                 }
+                desktopSetting("Allow Agent Display", value: policy.displayOverride) {
+                    monitor.change(.agentDisplay($0), for: policy)
+                }
+                Text("Agent Display lets agents temporarily move windows to a virtual monitor. It’s experimental and doesn’t move windows automatically.")
+                Text("Desktop changes apply on the first request after the session goes idle.").foregroundStyle(.secondary)
+            }.font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func desktopSetting(_ title: String, value: Bool?, set: @escaping (Bool) -> Void) -> some View {
+        if let value {
+            setting(title, on: value, configured: true, set: set)
+        } else {
+            HStack {
+                Text(title)
+                Spacer()
+                Menu("Engine default") {
+                    Button("On") { set(true) }
+                    Button("Off") { set(false) }
+                }.fixedSize().accessibilityLabel("\(title): use engine default")
             }
-            Text("Agent Display is experimental. Agents can park windows on a virtual monitor. Nothing moves automatically.")
-                .font(.callout).foregroundStyle(.secondary)
-            Text("Cursor and display changes apply on the next request after the session is idle.")
-                .font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -415,29 +479,47 @@ struct BridgePanel: View {
 
     @ViewBuilder
     private func allowedApps(_ policy: Policy) -> some View {
-        HStack {
-            Text("Allowed apps (\(policy.allow.count))").fontWeight(.medium)
-            Spacer()
-            Button("Add App…", systemImage: "plus") { monitor.chooseApp(for: policy) }
-                .disabled(!policy.appsOn)
-        }
         if !policy.appsOn {
-            Text("App control isn’t configured. Run setup to configure it.").foregroundStyle(.secondary)
+            Text("App control isn’t configured. Run setup to configure it.")
         } else {
-            Text("This list doesn’t restrict browser tabs or SSH sessions started with --approve-all.").foregroundStyle(.secondary)
-            if policy.allow.isEmpty {
-                Text("No apps allowed").fontWeight(.medium)
+            HStack {
+                Text("Allowed apps (\(monitor.apps.count))").fontWeight(.medium)
+                Spacer()
+                Button("Add App…", systemImage: "plus") { monitor.chooseApp(for: policy) }
             }
-            ForEach(policy.allow.indices, id: \.self) { index in
-                let id = policy.allow[index]
-                Divider()
-                HStack {
-                    Text(verbatim: id).textSelection(.enabled)
-                    Spacer()
-                    Button("Remove", role: .destructive) { monitor.change(.remove(id), for: policy) }
-                        .controlSize(.small).accessibilityLabel("Remove \(id)")
-                }
+            if policy.appsPaused { Label("App control is off", systemImage: "pause.circle") }
+            if monitor.apps.isEmpty {
+                Text("No apps allowed. Choose Add App to grant access to a Mac app.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(monitor.apps) { app in
+                            HStack(spacing: 10) {
+                                if let icon = app.icon {
+                                    Image(nsImage: icon).resizable().scaledToFit().frame(width: 32, height: 32).accessibilityHidden(true)
+                                } else {
+                                    Image(systemName: "app.dashed").font(.title2).frame(width: 32, height: 32).foregroundStyle(.secondary)
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: app.name ?? "App not found").fontWeight(.medium).lineLimit(1)
+                                    Text(verbatim: app.id).font(.caption).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                                }.help(app.id)
+                                Spacer(minLength: 0)
+                                Button("Remove", role: .destructive) { monitor.change(.remove(app.id), for: policy) }
+                                    .controlSize(.small).fixedSize().accessibilityLabel("Remove \(app.name ?? app.id)")
+                            }
+                            .frame(height: 54).padding(.horizontal, 4)
+                            .overlay(alignment: .bottom) {
+                                if app.id != monitor.apps.last?.id { Divider().padding(.leading, 46) }
+                            }
+                        }
+                    }
+                }.frame(height: CGFloat(min(5, monitor.apps.count)) * 54).scrollBounceBehavior(.basedOnSize)
             }
+            Text("Browser tabs and SSH sessions using --approve-all aren’t restricted by this list.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -454,13 +536,15 @@ struct BridgePanel: View {
             if monitor.checking {
                 Text("Checking installed engines and permissions…").foregroundStyle(.secondary)
             } else if let date = monitor.checkedAt {
-                ForEach(monitor.checks.indices, id: \.self) { i in
-                    let row = monitor.checks[i]
+                ForEach(monitor.checks, id: \.label) { row in
                     HStack {
                         Image(systemName: row.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(row.ok ? Color.green : Color.orange)
                         Text(row.label)
                     }
+                }
+                if issues > 0 {
+                    Text("Run computer-use-bridge status for fixes, then check again.").textSelection(.enabled)
                 }
                 Text("Checked \(date.formatted(date: .abbreviated, time: .standard))")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
