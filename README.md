@@ -58,7 +58,25 @@ computer-use-bridge status --json
 On the Mac running the server, run `computer-use-bridge menubar` (or add `--config FILE`).
 The first run per version builds a native Swift app using Apple's Command Line Tools
 (`xcode-select --install` if missing). It opens without a Dock icon. It doesn't install a login
-item, start a server, or change app permissions.
+item or start a server. Upgrade the server and reconnect older SSH stdio clients before relying
+on live controls. Use the same configuration file for the menu and every bridge process.
+
+- **Access**: pause for 15 minutes, an hour, or until resumed. Pause either configured engine
+  independently. This blocks new and queued tool calls, not actions already dispatched or tool
+  discovery. It does not stop SSH access to the Mac itself.
+- **Allowed Apps**: use the application picker to add a bundle ID or remove one. The hard-deny
+  list still applies. App access and browser tab access are separate. An explicit stdio
+  `--approve-all` session ignores the allowlist but still respects pauses and hard denies.
+- **Show agent cursor** and **Allow Agent Display** change the desktop engine on the next
+  request when the session is idle. Browser engines and connections stay open. Observe the app
+  again and refresh the tool list after changes. Allowing a virtual monitor is experimental:
+  it permits an agent to park a window, not automatic placement or guaranteed focus isolation.
+- Expanding access in the menu requires confirmation and macOS device-owner authentication.
+  These controls use a local process pipe, not an MCP tool or network administration endpoint.
+  They are not a security boundary against users with shell access to the same account: protect
+  the config and SSH access. Writes check the config revision, replace the file atomically and
+  retain the previous copy at `<config>.bak.live`. Invalid or missing config blocks tool dispatch.
+- **Diagnostics**: check the installed engines and permissions, or open the server log.
 
 - **Desktop**: connected to the server. **Lightning bolt**: an open session has tool calls
   in flight or completed a call in the last four seconds. These include reads and queued calls, not just input.
@@ -88,6 +106,12 @@ computer-use-bridge connect my-mac --name my-mac
 `~/.config/computer-use-bridge/<name>.token` (mode 600), and adds `<name>` to pi's
 `~/.pi/agent/mcp.json` (after backing it up). Omit `--name` to use the server's hostname.
 
+For an existing private Tailscale Serve proxy, use
+`computer-use-bridge connect my-mac --https-url https://my-mac.example-tail.ts.net/mcp`.
+Only supply a trusted endpoint for that same Mac; the bridge token is sent there.
+This does not change the default direct HTTP, SSH stdio or reverse SSH tunnel routes.
+See [route selection](docs/routes.md) for details, including SSH through Cloudflare WARP.
+
 For **Claude Code** or **Codex**, pass `--print` to save the token and print the server URL (or
 SSH stdio command if the server listens on `127.0.0.1`):
 
@@ -110,8 +134,7 @@ Reload the agent and verify with `list_apps` (apps) and `ping` (tabs).
 
 ## Configuration
 
-Stored at `~/.config/computer-use-bridge/config.json`. Re-run `computer-use-bridge setup --yes` to
-apply manual edits and restart the service.
+Stored at `~/.config/computer-use-bridge/config.json`. The menu updates access, allowed apps, cursor and display settings without restarting the service. Re-run `computer-use-bridge setup --yes` for changes to networking or configured engines.
 
 ```json
 {
@@ -136,10 +159,13 @@ apply manual edits and restart the service.
 | `engineIdleMinutes` | Stop a session's engines after N idle minutes; next call restarts them (default `10`; `0` never). |
 | `turnEndSeconds` | Auto-send `notifications/turn-ended` to open-computer-use after N idle seconds for clients that don't send it (default `120`; `0` never). |
 | `ocuVisualCursor` | `false` hides open-computer-use's on-screen cursor; unset keeps the engine default (on). |
+| `ocuVirtualDisplay` | Explicitly allow or disallow OCU's agent display; absent inherits the engine setting (normally off). |
+| `pausedUntil` | Global pause: 0 for running, -1 until resumed, or an absolute Unix timestamp in milliseconds. |
+| `appsPaused`, `tabsPaused` | Independently pause desktop or browser tool calls (default false). |
 | `ocuCommand`, `obuCommand` | Explicit engine binary paths if not on the service `PATH`. |
 | `obuSocket` | Specific open-browser-use socket when multiple browsers run the extension (`ls /tmp/open-browser-use`). |
 
-Engine-specific settings (e.g. `ocu config set image.format jpg` or `virtualDisplay.enabled`) are
+Other engine-specific settings (e.g. `ocu config set image.format jpg`) are
 configured directly on the server; see
 [open-computer-use configuration](https://github.com/iFurySt/open-computer-use/blob/main/docs/configuration.md).
 Reload agents so new sessions pick them up. Older 0.x/1.x configs still load and are migrated by
@@ -184,10 +210,10 @@ What the bridge adds:
 |---|---|
 | `setup` | Configure, install pinned engines and service, run checks (`--yes`, `--apps`, `--allow`, `--tabs`, `--host`, `--port`, `--tunnel`, `--no-service`, `--no-install`). |
 | `status [--json]` | Check config, engines, permissions, extension, service, and server; print fixes. |
-| `menubar [--config FILE]` | Open the optional read-only [macOS status menu](#optional-macos-menu-bar). |
+| `menubar [--config FILE]` | Open the optional [macOS controls and status menu](#optional-macos-menu-bar). |
 | `update` | Install `computer-use-bridge@latest`, refresh pinned engines, and restart the service. |
 | `uninstall [--yes]` | Stop/remove the service and delete config + token (revoking all clients). |
-| `connect HOST` | Client-side: fetch URL + token over SSH and add to pi (`--name`, `--print`, `--pi-config`, `--remote-config`, `--remote-bin`, `--tunnel-name`). |
+| `connect HOST` | Client-side: fetch URL + token over SSH and add to pi (`--name`, `--print`, `--pi-config`, `--remote-config`, `--remote-bin`, `--tunnel-name` or `--https-url`). |
 | `serve`, `stdio` | Run the HTTP server (used by the service) or stdio MCP transport (`--approve-all`). |
 
 ## Reverse SSH tunnels

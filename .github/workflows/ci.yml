@@ -19,7 +19,7 @@ jobs:
       - name: Syntax, tests and CLI (tabs only)
         run: |
           for f in bin/*.mjs src/*.mjs src/engines/*.mjs src/menubar/*.mjs; do node --check "$f"; done
-          node dev/logic-test.mjs
+          npm test
           node bin/computer-use-bridge.mjs --version
           npm pack --dry-run
 
@@ -33,7 +33,7 @@ jobs:
       - name: Syntax and CLI
         run: |
           for f in bin/*.mjs src/*.mjs src/engines/*.mjs src/menubar/*.mjs dev/*.mjs; do node --check "$f"; done
-          node dev/logic-test.mjs
+          npm test
           node bin/computer-use-bridge.mjs --version
           node bin/computer-use-bridge.mjs help >/dev/null
       - name: Build optional menu app without launching it

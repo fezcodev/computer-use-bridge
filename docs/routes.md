@@ -1,7 +1,8 @@
 # Choosing a client route
 
 `computer-use-bridge connect SSH_HOST` always uses SSH to read the server settings and token.
-The route carries all MCP tools, including menu controls. It does not change the app allowlist.
+These routes carry the engines’ MCP tools only. The Mac menu writes local settings; the server and
+SSH stdio processes read those settings before dispatch. No management requests travel over MCP.
 
 | Selection | Route used after setup |
 | --- | --- |

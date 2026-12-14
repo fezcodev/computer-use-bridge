@@ -9,6 +9,7 @@ struct Policy: Decodable {
     let appsPaused, tabsPaused: Bool
     let allow: [String]
     let cursor, agentDisplay: Bool
+    let cursorOverride, displayOverride: Bool?
 
     var deadline: Date { Date(timeIntervalSince1970: Double(pausedUntil) / 1000) }
     var paused: Bool { pausedUntil == -1 || deadline > Date() }
@@ -334,7 +335,7 @@ struct BridgePanel: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(monitor.server.state == "Running" ? "Server running" : monitor.server.state ?? "Unknown")
                         .fontWeight(.medium)
-                    if monitor.server.sessions != nil { Text(monitor.server.activity).monospacedDigit() }
+                    if monitor.server.sessions != nil { Text("HTTP · \(monitor.server.activity)").monospacedDigit() }
                     if monitor.server.state == "Activity unavailable" { Text("Check server version and token.") }
                 }
                 if section != .access && monitor.policy?.paused == true {
@@ -387,9 +388,16 @@ struct BridgePanel: View {
             setting("Allow Agent Display", on: policy.agentDisplay, configured: policy.appsOn) {
                 monitor.change(.agentDisplay($0), for: policy)
             }
+            if policy.appsOn && (policy.cursorOverride == nil || policy.displayOverride == nil) {
+                Text("Until set, switches show standard defaults. Local engine settings may differ.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if policy.displayOverride == nil {
+                    Button("Keep Agent Display off") { monitor.change(.agentDisplay(false), for: policy) }
+                }
+            }
             Text("Agent Display is experimental. Agents can park windows on a virtual monitor. Nothing moves automatically.")
                 .font(.callout).foregroundStyle(.secondary)
-            Text("Cursor and display changes apply when the app engine is next idle.")
+            Text("Cursor and display changes apply on the next request after the session is idle.")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -416,7 +424,7 @@ struct BridgePanel: View {
         if !policy.appsOn {
             Text("App control isn’t configured. Run setup to configure it.").foregroundStyle(.secondary)
         } else {
-            Text("App control uses bundle IDs. This list doesn’t restrict browser control.").foregroundStyle(.secondary)
+            Text("This list doesn’t restrict browser tabs or SSH sessions started with --approve-all.").foregroundStyle(.secondary)
             if policy.allow.isEmpty {
                 Text("No apps allowed").fontWeight(.medium)
             }

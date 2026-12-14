@@ -20,7 +20,7 @@ On the machine agents control (macOS: apps and browser tabs; Linux: browser tabs
               --host IP|tailscale|localhost  --port N  --tunnel SSH_HOST[:PORT],...
               --yes  --no-service  --no-install
   status    check engines, permissions, extension, service and server [--json]
-  menubar   open the optional read-only macOS status menu [--config FILE]
+  menubar   open macOS live controls and status [--config FILE]
   update    npm i -g ${NAME}@latest, then refresh engines and the service
   uninstall stop and remove the service, config and token (asks; --yes skips)
   serve     run the HTTP server (what the service runs)
@@ -34,7 +34,7 @@ On the client (where pi, Claude Code or Codex runs):
 
   version   print the version
 
-setup, status, update, uninstall, serve and stdio take --config FILE (default ${DEFAULT_CONFIG}).`;
+setup, status, menubar, update, uninstall, serve and stdio take --config FILE (default ${DEFAULT_CONFIG}).`;
 
 const COMMANDS = ["setup", "status", "menubar", "update", "uninstall", "serve", "stdio", "connect", "client-info", "version", "help"];
 const FLAGS = {
