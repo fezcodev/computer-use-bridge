@@ -1,7 +1,7 @@
 name: Pi review commands
 
-# Takes in a comment on a pull request at once: `@pi agent declines`, `@pi dismiss` or `@pi review`.
-# From pi-action's examples/workflows/pi-review-commands.yml. Its last step has to match pi-review.yml.
+# Takes in a comment on a pull request at once: `@pi agent declines` or `@pi dismiss`.
+# From pi-action's examples/workflows/pi-review-commands.yml, without `@pi review`. Its last step has to match pi-review.yml.
 on:
   issue_comment:
     types: [created]
@@ -32,8 +32,7 @@ jobs:
           command=$(node -e '
             const { comment } = JSON.parse(require("node:fs").readFileSync(process.env.GITHUB_EVENT_PATH));
             const body = comment.body.trim();
-            if (/^@pi[ \t]+review$/i.test(body)) console.log("review");
-            else if (/^@pi[ \t]+dismiss\b/i.test(body)) console.log("dismiss");
+            if (/^@pi[ \t]+dismiss\b/i.test(body)) console.log("dismiss");
             else if (/^@pi[ \t]+agent[ \t]+declines\b/i.test(body)) console.log("decline");
           ')
           [[ -n "$command" ]] || exit 0
@@ -58,7 +57,7 @@ jobs:
             parents=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$merge" --jq '[.parents[].sha] | join(" ")')
           fi
           if [[ "$parents" != "$base_sha $head" ]]; then
-            echo "::warning::No current PR merge commit. Retry @pi review after GitHub updates it or conflicts are resolved."
+            echo "::warning::No current PR merge commit. Comment again after GitHub updates it or conflicts are resolved."
             exit 0
           fi
           printf 'head=%s\nbase=%s\nmerge=%s\n' "$head" "$base" "$merge" >> "$GITHUB_OUTPUT"
